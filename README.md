@@ -223,7 +223,7 @@ window mode instead of unsafe incremental highlighting.
 
 The matrix uses three source variants from Rouge's bundled MIT-licensed demos,
 applies 50 deterministic edits to each, and compares every line against a fresh
-full lex. Three distant-closure probes detect backward reclassification. The
+full lex. Distant-closure probes detect backward reclassification. The
 result is an empirical corpus guarantee, not a proof for every input or
 non-default lexer option.
 

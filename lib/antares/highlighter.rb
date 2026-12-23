@@ -73,7 +73,9 @@ module Antares
         ((from_line == @count && inserted.positive?) || (from_line + removed == @count && inserted.zero? && removed.positive?))
         from_line - 1
       end
-      restart_from = separator_line || from_line
+      # The rule ending the previous line may have matched greedily or looked
+      # ahead into the edited line, so that line is always lexed again.
+      restart_from = [(separator_line || from_line) - 1, 0].max
       source_edit = @source_edit ? nil : (@source && [@source, @offsets, @count, from_line, removed, inserted])
       @last_scanned_lines = 0
       if strategy == :incremental
@@ -88,6 +90,8 @@ module Antares
         @fingerprints.delete_if { |line, _| line > start }
         @checkpoints.delete_if { |line, _| line > start }
         @checkpoints[start] = restart
+        # A deletion at the restart line shifts the old suffix's state onto it.
+        @fingerprints[start] = restart.fingerprint
         @frontier = start
         @dirty_until = from_line + inserted
         @lexer = @checkpoints.fetch(start).restore

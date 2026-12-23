@@ -11,7 +11,7 @@ class LexerCompatibilityTest < Minitest::Test
       result = LexerCompatibility.check(lexer)
       assert_equal Antares::COMPATIBILITY.fetch(lexer.tag), result[:strategy],
         "#{lexer.tag} changed: #{result.inspect}; regenerate script/compatibility --write for Rouge #{Rouge.version}"
-      assert_equal 156, result[:checks]
+      assert_equal 153 + LexerCompatibility::DISTANT_CLOSURES.length, result[:checks]
       assert_equal 0, result[:failures], lexer.tag if result[:strategy] == :incremental
     end
   end

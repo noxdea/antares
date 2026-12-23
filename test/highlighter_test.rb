@@ -38,12 +38,37 @@ class HighlighterTest < Minitest::Test
     assert_operator driver.checkpoints.size, :<=, 81
     assert_operator driver.checkpoint_bytes, :<, 2_000_000
     untouched = driver.tokens_for(4999)
-    lines[2496] = "value_2496 = 99\n"
-    driver.edit(from_line: 2496, removed: 1, inserted: 1)
+    lines[2497] = "value_2497 = 99\n"
+    driver.edit(from_line: 2497, removed: 1, inserted: 1)
     driver.advance(until_line: 4999)
     assert_same untouched, driver.tokens_for(4999)
     assert_operator driver.last_scanned_lines, :<=, 3
-    assert_equal LexerCompatibility.rows(Rouge::Lexers::Ruby.new, lines[2496], 1).first, names([driver.tokens_for(2496)]).first
+    assert_equal LexerCompatibility.rows(Rouge::Lexers::Ruby.new, lines[2497], 1).first, names([driver.tokens_for(2497)]).first
+  end
+
+  def test_restoring_a_deleted_first_line_reclassifies_the_suffix
+    lines = ["/*\n", "* note\n", "*/\n"]
+    driver = highlighter(lines, lexer: Rouge::Lexers::Rust.new, strategy: :incremental)
+    assert_equal [["Comment.Multiline", "* note\n"]], names([driver.tokens_for(1)]).first
+
+    lines.shift
+    driver.edit(from_line: 0, removed: 1, inserted: 0)
+    assert_equal ["Operator", "*"], names([driver.tokens_for(0)]).first.first
+    lines.unshift("/*\n")
+    driver.edit(from_line: 0, removed: 0, inserted: 1)
+
+    assert_equal [["Comment.Multiline", "* note\n"]], names([driver.tokens_for(1)]).first
+  end
+
+  def test_edit_after_a_checkpoint_reruns_a_rule_that_looks_into_the_edited_line
+    lines = ["Subject: one\n", "body\n"]
+    driver = highlighter(lines, lexer: Rouge::Lexers::Email.new, strategy: :incremental, checkpoint_interval: 1)
+    driver.tokens_in(0..1)
+    lines[1] = " continued\n"
+    driver.edit(from_line: 1, removed: 1, inserted: 1)
+
+    assert_equal LexerCompatibility.rows(Rouge::Lexers::Email.new, lines.join, 2), names(driver.tokens_in(0..1))
+    assert_equal ["Name.Attribute", " one\n"], names([driver.tokens_for(0)]).first.last
   end
 
   def test_insert_delete_at_checkpoints_and_partial_lazy_frontier

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix stale tokens after a deletion at the top of a document is undone, and after an edit that changes how the rule ending the previous line matches.
+- Certify lexers with a checkpoint at every line and more distant-closure probes. Nine lexers become incremental; Elixir, JavaScript, Lua, Markdown, PowerShell, TypeScript, and 18 others whose rules look past the edited line now use window mode.
+
 ## 0.3.0 — 2026-09-25
 
 - Add a CodeEditor highlighter adapter that maps Rouge scopes to theme syntax tokens.

@@ -28,7 +28,7 @@ if ARGV.include?("--write")
   results.each { |tag, result| output << "    #{tag.inspect} => #{result.inspect}.freeze,\n" }
   output << "  }.freeze\nend\n"
   File.write(File.expand_path("../lib/antares/compatibility.rb", __dir__), output)
-  document = +"# Lexer compatibility\n\nGenerated for Rouge #{Rouge.version}: three source variants, 50 deterministic edits each, and three distant-closure probes per lexer.\n\n"
+  document = +"# Lexer compatibility\n\nGenerated for Rouge #{Rouge.version}: three source variants, 50 deterministic edits each, and #{LexerCompatibility::DISTANT_CLOSURES.length} distant-closure probes per lexer.\n\n"
   document << "| Lexer | Strategy | Passing checks | First failure |\n|---|---|---:|---|\n"
   results.each do |tag, result|
     document << "| `#{tag}` | `#{result[:strategy]}` | #{result[:checks] - result[:failures]}/#{result[:checks]} | #{result[:failure]&.fetch(:reason)} |\n"

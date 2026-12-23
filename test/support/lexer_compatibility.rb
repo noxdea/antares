@@ -4,6 +4,19 @@ require "timeout"
 require "zlib"
 
 module LexerCompatibility
+  # A lexer that matches one of these with a single multi-line expression
+  # reclassifies the opening line when the closing delimiter appears. The second
+  # filler breaks up plain-text tokens that would otherwise span every line.
+  FILLERS = ["text\n", "\\a <b> #c\n"].freeze
+  DISTANT_CLOSURES = [
+    ["/* open\n", "*/\n"], ["=begin\n", "=end\n"], ["value = \"\"\"\n", "\"\"\"\n"],
+    ["value = \"text\n", "text\"\n"], ["value = 'text\n", "text'\n"], ["value = `text\n", "text`\n"],
+    ["value('text\n", "text')\n"], ["<!text\n", ">\n"],
+    ["value = '''\n", "'''\n"], ["value = [[text\n", "]]\n"], ["<!-- text\n", "-->\n"],
+    ["<tag\n", ">\n"], ["(* text\n", "*)\n"], ["(! text\n", "!)\n"], ["=> 'text\n", "text'\n"],
+    ["{- text\n", "-}\n"], ["{% text\n", "%}\n"], ["${ text\n", "}\n"]
+  ].product(FILLERS).freeze
+
   module_function
 
   def rows(lexer, source, line_count)
@@ -58,7 +71,7 @@ module LexerCompatibility
         begin
           expected = Timeout.timeout(2) { rows(klass.new, lines.join, lines.length) }
           highlighter ||= Antares::Highlighter.new(lexer: klass.new, lines: ->(index) { lines[index] },
-            line_count: -> { lines.length }, strategy: :incremental, checkpoint_interval: 4, max_seconds: 2)
+            line_count: -> { lines.length }, strategy: :incremental, checkpoint_interval: 1, max_seconds: 2)
           actual = highlighter.tokens_in(0...lines.length).map { |row| row.map { |type, text| [type.qualname, text] } }
           unless actual == expected
             failures += 1
@@ -75,12 +88,12 @@ module LexerCompatibility
     end
     # Closing a distant, previously unterminated token can reclassify earlier
     # lines. This distinguishes line-state lexers from nonlocal regex grammars.
-    [["/* open\n", "*/\n"], ["=begin\n", "=end\n"], ["value = \"\"\"\n", "\"\"\"\n"]].each_with_index do |(opening, closing), sample|
-      lines = [opening] + Array.new(12, "continued text\n")
+    DISTANT_CLOSURES.each_with_index do |((opening, closing), filler), sample|
+      lines = [opening] + Array.new(12, filler)
       checks += 1
       begin
         highlighter = Antares::Highlighter.new(lexer: klass.new, lines: ->(index) { lines[index] },
-          line_count: -> { lines.length }, strategy: :incremental, checkpoint_interval: 4, max_seconds: 2)
+          line_count: -> { lines.length }, strategy: :incremental, checkpoint_interval: 1, max_seconds: 2)
         highlighter.tokens_in(0...lines.length)
         first = lines.length
         lines << closing
