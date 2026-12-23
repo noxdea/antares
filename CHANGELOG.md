@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 — 2026-12-24
 
 - Retokenize tmLanguage captures with their own `patterns`, accept `0`/`1` for `applyEndPatternLast` and includes of the grammar's own scope, and ignore capture indexes the expression lacks. Published grammars such as Go, Java, Rust, Python, and SQL now load.
 - Match tmLanguage expressions one line at a time, with TextMate's meaning of `\A` and `\G`, and let scopes without a token type inherit the enclosing one.
