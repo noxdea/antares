@@ -86,7 +86,7 @@ class GrammarTest < Minitest::Test
       {"scopeName" => "source.bad", "patterns" => [{"include" => "source.other"}]},
       {"scopeName" => "source.bad", "patterns" => [{"begin" => "x", "while" => "y"}]},
       {"scopeName" => "source.bad", "patterns" => [{"match" => "["}]},
-      {"scopeName" => "source.bad", "patterns" => [{"match" => "x", "captures" => {"1" => {"patterns" => []}}}]},
+      {"scopeName" => "source.bad", "patterns" => [{"match" => "x", "captures" => {"1" => {"patterns" => [{"include" => "#missing"}]}}}]},
       {"scopeName" => "source.bad", "patterns" => [{"include" => "#missing"}]}
     ]
     invalid.each do |grammar|
@@ -222,12 +222,43 @@ class GrammarTest < Minitest::Test
       assert_raises(Antares::ResourceLimitError) { lexer.lex("x" * 100_000).to_a }
     end
 
-    capture = {"scopeName" => "source.capture", "patterns" => [
-      {"match" => "x", "captures" => {"2" => {"name" => "keyword"}}}
+    endless = {"scopeName" => "source.capture", "patterns" => [
+      {"match" => ".+", "captures" => {"0" => {"patterns" => [{"include" => "$self"}]}}}
     ]}
-    with_grammar(JSON.generate(capture)) do |path|
+    with_grammar(JSON.generate(endless)) do |path|
       lexer = Antares::Grammar.load_tmlanguage(path)
-      assert_raises(Antares::GrammarError) { lexer.lex("x").to_a }
+      assert_raises(Antares::ResourceLimitError) { lexer.lex("x").to_a }
+    end
+  end
+
+  def test_captures_are_retokenized_with_their_own_patterns
+    lexer = Antares::Grammar.load_tmlanguage(File.join(FIXTURES, "captures.tmLanguage.json"))
+    tokens = names(lexer, "func add(a int, b int) int\n")
+
+    assert_equal [["Keyword", "func"], ["Text", " "], ["Name.Function", "add"], ["Punctuation", "("],
+      ["Name.Variable", "a"], ["Text", " "], ["Keyword.Type", "int"], ["Punctuation", ","], ["Text", " "],
+      ["Name.Variable", "b"], ["Text", " "], ["Keyword.Type", "int"], ["Punctuation", ")"], ["Text", " "],
+      ["Keyword.Type", "int"], ["Text", "\n"]], merge(tokens)
+  end
+
+  def test_expressions_match_within_one_line
+    lexer = Antares::Grammar.load_tmlanguage(File.join(FIXTURES, "captures.tmLanguage.json"))
+
+    assert_equal [["Text", "'one\ntwo'\n"]], merge(names(lexer, "'one\ntwo'\n"))
+    assert_equal [["Generic.Heading", "---\n"], ["Text", "x\n---\n"]], merge(names(lexer, "---\nx\n---\n"))
+    assert_equal [["Punctuation", "<"], ["Name.Class", "tag"], ["Text", " tag "], ["Punctuation", ">"]],
+      merge(names(lexer, "<tag tag >"))
+  end
+
+  def test_scopes_without_a_token_type_keep_the_enclosing_type
+    lexer = Antares::Grammar.load_tmlanguage(File.join(FIXTURES, "captures.tmLanguage.json"))
+
+    assert_equal [["Comment", "# see [link]"]], merge(names(lexer, "# see [link]"))
+  end
+
+  def merge(tokens)
+    tokens.each_with_object([]) do |(type, text), merged|
+      merged.last&.first == type ? merged.last[1] += text : merged << [type, text]
     end
   end
 end

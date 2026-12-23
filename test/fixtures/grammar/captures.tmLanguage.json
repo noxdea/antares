@@ -1,0 +1,30 @@
+{
+  "scopeName": "source.captures",
+  "patterns": [
+    {
+      "match": "\\b(func)\\s+(\\w+)(\\(.*\\))\\s*(\\w+)?",
+      "captures": {
+        "1": { "name": "keyword.function" },
+        "2": { "name": "entity.name.function" },
+        "3": { "patterns": [{ "include": "#parameters" }] },
+        "4": { "patterns": [{ "include": "#types" }] },
+        "9": { "name": "invalid.missing-group" }
+      }
+    },
+    { "match": "'[^']*'", "name": "string.quoted" },
+    { "match": "\\A---\\n", "name": "markup.heading" },
+    { "begin": "<", "end": ">", "applyEndPatternLast": 1,
+      "captures": { "0": { "name": "punctuation.bracket" } },
+      "patterns": [{ "match": "\\G\\w+", "name": "entity.name.type" }] },
+    { "begin": "#", "end": "$", "name": "comment.line",
+      "patterns": [{ "match": "\\[\\w+\\]", "name": "meta.link" }] }
+  ],
+  "repository": {
+    "parameters": { "name": "meta.parameters", "patterns": [
+      { "match": "[(),]", "name": "punctuation.separator" },
+      { "include": "#types" },
+      { "match": "\\w+", "name": "variable.parameter" }
+    ] },
+    "types": { "match": "\\bint\\b", "name": "storage.type" }
+  }
+}

@@ -32,8 +32,9 @@ transitions, and elapsed time.
 - Loaded lexers work with `Highlighter` and generic `Structure` without generated
   code or a TextMate runtime dependency.
 - XML support requires REXML, the maintained Ruby XML toolkit.
-- External grammar bundles, injections, `while` rules, nested repositories, and
-  capture subgrammars fail explicitly. They can be added when a real grammar
-  requires them and supplies interoperability fixtures.
+- External grammar bundles, injections, `while` rules, and nested repositories
+  fail explicitly. They can be added when a real grammar requires them and
+  supplies interoperability fixtures. Capture subgrammars were added this way;
+  see [ADR 005](005-tmlanguage-line-matching.md).
 - Loaded lexers use Antares' bounded window strategy rather than incremental
   Rouge state snapshots.

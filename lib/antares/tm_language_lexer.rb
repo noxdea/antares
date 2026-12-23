@@ -10,7 +10,7 @@ module Antares
     MAX_CONTEXT_DEPTH = 256
     MAX_NULL_STEPS = 32
     Context = Struct.new(:patterns, :ending, :token, :delimiter_token, :end_captures,
-      :apply_end_last, keyword_init: true)
+      :apply_end_last, :anchor, :begins_after_line, keyword_init: true)
 
     class << self
       attr_reader :definition
@@ -46,65 +46,79 @@ module Antares
     private
 
     def tokenize(source, &emit)
-      definition = self.class.definition
-      contexts = [Context.new(patterns: definition.patterns, token: Rouge::Token::Tokens::Text)]
-      position = 0
+      contexts = [Context.new(patterns: self.class.definition.patterns, token: Rouge::Token::Tokens::Text)]
+      source.each_line.with_index do |line, index|
+        contexts.each { |context| context.anchor = nil }
+        anchor = 0 if contexts.last.begins_after_line
+        scan(line, 0, contexts, anchor, index.zero?, 0, &emit)
+      end
+    end
+
+    # Tokenizes line from position to its end, leaving open begin rules in contexts.
+    def scan(line, position, contexts, anchor, first_line, depth, &emit)
+      matches = {}.compare_by_identity
       null_steps = 0
-      while position < source.length
+      while position < line.length
         context = contexts.last
-        ending = context.ending&.match(source, position)
-        rule, matching = next_rule(expanded(context.patterns), source, position)
+        ending = context.ending&.match(line, position, first_line, position == anchor)
+        rule, matching = next_rule(expanded(context.patterns), line, position, first_line, position == anchor, matches)
         use_ending = ending && (!matching || ending.begin(0) < matching.begin(0) ||
           (ending.begin(0) == matching.begin(0) && !context.apply_end_last))
-        boundary = use_ending ? ending&.begin(0) : matching&.begin(0)
-        unless boundary
-          emit.call(context.token, source[position..])
+        found = use_ending ? ending : matching
+        unless found
+          emit.call(context.token, line[position..])
           break
-        end
-        if boundary > position
-          emit.call(context.token, source[position...boundary])
-          position = boundary
-          null_steps = 0
-          next
         end
 
         before = position
+        if found.begin(0) > position
+          emit.call(context.token, line[position...found.begin(0)])
+          null_steps = 0
+        end
+        position = found.end(0)
         if use_ending
-          emit_match(source, ending, context.delimiter_token || context.token,
-            context.end_captures || {}, &emit)
-          position = ending.end(0)
+          emit_match(line, ending, context.delimiter_token, context.end_captures, first_line, depth, &emit)
           contexts.pop
+          anchor = context.anchor
         elsif rule.is_a?(Grammar::MatchRule)
-          raise GrammarError, "match regex consumed no input" if matching.end(0) == position
+          raise GrammarError, "match regex consumed no input" if position == matching.begin(0)
 
-          emit_match(source, matching, rule.token || context.token, rule.captures, &emit)
-          position = matching.end(0)
+          emit_match(line, matching, rule.token || context.token, rule.captures, first_line, depth, &emit)
         else
-          emit_match(source, matching, rule.token || context.token, rule.begin_captures, &emit)
-          position = matching.end(0)
+          emit_match(line, matching, rule.token || context.token, rule.begin_captures, first_line, depth, &emit)
           raise ResourceLimitError, "grammar context nesting exceeds #{MAX_CONTEXT_DEPTH}" if contexts.length >= MAX_CONTEXT_DEPTH
 
           contexts << Context.new(patterns: rule.patterns,
-            ending: end_regexp(rule, matching),
+            ending: end_pattern(rule, matching),
             token: rule.content_token || rule.token || context.token,
             delimiter_token: rule.token || context.token,
             end_captures: rule.end_captures,
-            apply_end_last: rule.apply_end_last)
+            apply_end_last: rule.apply_end_last,
+            anchor: anchor,
+            begins_after_line: position == line.length)
+          anchor = position
         end
         null_steps = position == before ? null_steps + 1 : 0
         raise GrammarError, "grammar made too many zero-width transitions" if null_steps > MAX_NULL_STEPS
       end
     end
 
-    def next_rule(patterns, source, position)
+    # A match found from an earlier position is still the next one until the
+    # scan passes it, unless its expression depends on the position itself.
+    def next_rule(patterns, line, position, first_line, anchored, matches)
       selected_rule = selected_match = nil
       patterns.each do |rule|
-        matching = rule.regexp.match(source, position)
+        matching = matches[rule]
+        if matching.nil? || (matching && matching.begin(0) < position)
+          matching = rule.regexp.match(line, position, first_line, anchored) || false
+          matches[rule] = matching unless rule.regexp.positional
+        end
         next unless matching
         next if selected_match && selected_match.begin(0) <= matching.begin(0)
 
         selected_rule = rule
         selected_match = matching
+        break if matching.begin(0) == position
       end
       [selected_rule, selected_match]
     end
@@ -155,39 +169,58 @@ module Antares
       raise GrammarError, "unknown repository include #{rule.target.inspect}"
     end
 
-    def end_regexp(rule, matching)
+    def end_pattern(rule, matching)
       return rule.ending unless rule.dynamic_end
 
       source = rule.end_source.gsub(/(?<!\\)\\([1-9])/) do
         index = Regexp.last_match(1).to_i
-        capture = matching[index]
-        raise GrammarError, "end capture #{index} did not participate in begin regex" unless capture
+        raise GrammarError, "end capture #{index} does not exist in begin regex" if index >= matching.size
 
-        Regexp.escape(capture)
+        Regexp.escape(matching[index].to_s)
       end
       raise ResourceLimitError, "expanded end regex exceeds #{Grammar::MAX_REGEX_BYTES} bytes" if source.bytesize > Grammar::MAX_REGEX_BYTES
 
-      Regexp.new(source)
+      Grammar::Pattern.new(source)
     rescue RegexpError, IndexError => error
       raise GrammarError, "invalid expanded end regex: #{error.message.byteslice(0, 256)}"
     end
 
-    def emit_match(source, matching, base_token, captures)
+    def emit_match(line, matching, base_token, captures, first_line, depth)
       first = matching.begin(0)
       last = matching.end(0)
-      ranges = captures.filter_map do |index, token|
+      ranges = captures.flat_map do |index, capture|
+        # Published grammars name captures that their expression lacks.
+        next [] if index >= matching.size
+
         start = matching.begin(index)
         finish = matching.end(index)
-        [start, finish, token, index] if start && finish && finish > start
-      rescue IndexError
-        raise GrammarError, "capture #{index} does not exist in regex"
+        next [] unless start && finish > start
+
+        token = capture.token || base_token
+        next [[start, finish, token, index]] unless capture.patterns
+
+        capture_ranges(line, start, finish, capture.patterns, token, first_line, depth)
+          .map { |range| [*range, index] }
       end
+      # Lookahead can capture text beyond the match, which later rules will emit.
       boundaries = ([first, last] + ranges.flat_map { |range| range.first(2) }).uniq.sort
+        .select { |boundary| boundary.between?(first, last) }
       boundaries.each_cons(2) do |start, finish|
         range = ranges.select { |candidate| candidate[0] <= start && finish <= candidate[1] }
           .min_by { |candidate| [candidate[1] - candidate[0], -candidate[3]] }
-        yield(range ? range[2] : base_token, source[start...finish])
+        yield(range ? range[2] : base_token, line[start...finish])
       end
+    end
+
+    def capture_ranges(line, start, finish, patterns, token, first_line, depth)
+      raise ResourceLimitError, "grammar capture nesting exceeds #{MAX_INCLUDE_DEPTH}" if depth >= MAX_INCLUDE_DEPTH
+
+      ranges = []
+      position = start
+      scan(line[0...finish], start, [Context.new(patterns: patterns, token: token)], nil, first_line, depth + 1) do |type, text|
+        ranges << [position, position += text.length, type]
+      end
+      ranges
     end
   end
 end

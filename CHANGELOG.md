@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Retokenize tmLanguage captures with their own `patterns`, accept `0`/`1` for `applyEndPatternLast` and includes of the grammar's own scope, and ignore capture indexes the expression lacks. Published grammars such as Go, Java, Rust, Python, and SQL now load.
+- Match tmLanguage expressions one line at a time, with TextMate's meaning of `\A` and `\G`, and let scopes without a token type inherit the enclosing one.
 - Fix stale tokens after a deletion at the top of a document is undone, and after an edit that changes how the rule ending the previous line matches.
 - Fix window tokens that depended on the order in which lines were read, and a timeout that could interrupt the caller after highlighting returned.
 - Certify lexers with a checkpoint at every line and more distant-closure probes. Nine lexers become incremental; Elixir, JavaScript, Lua, Markdown, PowerShell, TypeScript, and 18 others whose rules look past the edited line now use window mode.

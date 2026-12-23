@@ -17,6 +17,34 @@ module Antares
       contentName patterns applyEndPatternLast comment].freeze
     UNSUPPORTED_RULE_KEYS = %w[while whileCaptures repository disabled].freeze
 
+    # TextMate matches one line at a time: \A holds only on the document's first
+    # line, and \G only where the latest begin match ended. Where an anchor does
+    # not hold, it is compiled to a noncharacter that never matches.
+    class Pattern
+      attr_reader :positional
+
+      def initialize(source)
+        @source = source
+        escapes = source.scan(/\\./m)
+        @first_line_only = escapes.include?("\\A")
+        @positional = escapes.include?("\\G")
+        @regexps = [Regexp.new(source)]
+      end
+
+      def match(line, position, first_line, anchored)
+        variant = (@first_line_only && !first_line ? 1 : 0) | (@positional && !anchored ? 2 : 0)
+        (@regexps[variant] ||= without_anchors(variant)).match(line, position)
+      end
+
+      private
+
+      def without_anchors(variant)
+        inactive = [("\\A" if variant.anybits?(1)), ("\\G" if variant.anybits?(2))]
+        Regexp.new(@source.gsub(/\\./m) { |escape| inactive.include?(escape) ? "\\uFFFF" : escape })
+      end
+    end
+
+    Capture = Struct.new(:token, :patterns, keyword_init: true)
     MatchRule = Struct.new(:regexp, :token, :captures, keyword_init: true)
     BeginRule = Struct.new(:regexp, :end_source, :ending, :dynamic_end, :token,
       :content_token, :begin_captures, :end_captures, :patterns, :apply_end_last,
@@ -71,9 +99,15 @@ module Antares
     end
 
     def token_for_scope(scope)
-      return Rouge::Token::Tokens::Text unless scope.is_a?(String)
+      # The innermost scope with a token type wins, as it would in a theme.
+      scope.downcase.split.reverse_each do |name|
+        token = token_for_name(name)
+        return token if token
+      end
+      nil
+    end
 
-      name = scope.split.first.to_s.downcase
+    def token_for_name(name)
       case name
       when /\Ainvalid(?:\.|\z)/ then Rouge::Token::Tokens::Error
       when /\Acomment(?:\.|\z)/ then Rouge::Token::Tokens::Comment
@@ -96,7 +130,7 @@ module Antares
       when /\Amarkup\.italic(?:\.|\z)/ then Rouge::Token::Tokens::Generic::Emph
       when /\A(?:constant|support\.constant)(?:\.|\z)/ then Rouge::Token::Tokens::Name::Constant
       when /\Aentity\.name(?:\.|\z)/ then Rouge::Token::Tokens::Name
-      else Rouge::Token::Tokens::Text
+      when /\A(?:source|text|meta\.embedded)(?:\.|\z)/ then Rouge::Token::Tokens::Text
       end
     end
 
@@ -110,7 +144,7 @@ module Antares
         unknown = value.keys - TOP_KEYS
         raise GrammarError, "unsupported tmLanguage key #{unknown.first.inspect}" unless unknown.empty?
 
-        scope = string(value["scopeName"], "scopeName")
+        scope = @scope = string(value["scopeName"], "scopeName")
         patterns = compile_patterns(value.fetch("patterns", []), 0)
         source_repository = value.fetch("repository", {})
         object(source_repository, "repository")
@@ -151,7 +185,7 @@ module Antares
 
         case kinds.first
         when "include" then compile_include(value)
-        when "match" then compile_match(value)
+        when "match" then compile_match(value, depth)
         when "begin" then compile_begin(value, depth)
         else
           raise GrammarError, "grammar rule must have one operation" unless value.key?("patterns")
@@ -162,6 +196,7 @@ module Antares
 
       def compile_include(value)
         target = string(value["include"], "include")
+        target = "$self" if target == @scope
         valid = %w[$self $base].include?(target) || target.match?(/\A#[^#\s]+\z/)
         raise GrammarError, "external grammar include #{target.inspect} is unsupported" unless valid
         raise GrammarError, "include rule has incompatible fields" unless (value.keys - %w[include comment]).empty?
@@ -169,12 +204,12 @@ module Antares
         IncludeRule.new(target: target.freeze).freeze
       end
 
-      def compile_match(value)
-        allowed = %w[match captures name comment]
+      def compile_match(value, depth)
+        allowed = %w[match captures name patterns comment]
         raise GrammarError, "match rule has incompatible fields" unless (value.keys - allowed).empty?
 
         MatchRule.new(regexp: compile_regexp(value["match"]), token: optional_token(value["name"]),
-          captures: compile_captures(value["captures"])).freeze
+          captures: compile_captures(value["captures"], depth)).freeze
       end
 
       def compile_begin(value, depth)
@@ -187,29 +222,30 @@ module Antares
         BeginRule.new(regexp: regexp, end_source: ending.freeze, ending: compiled_ending,
           dynamic_end: ending.match?(/(?<!\\)\\[1-9]/), token: optional_token(value["name"]),
           content_token: optional_token(value["contentName"]),
-          begin_captures: compile_captures(value["beginCaptures"] || shared),
-          end_captures: compile_captures(value["endCaptures"] || shared),
+          begin_captures: compile_captures(value["beginCaptures"] || shared, depth),
+          end_captures: compile_captures(value["endCaptures"] || shared, depth),
           patterns: compile_patterns(value.fetch("patterns", []), depth),
           apply_end_last: boolean(value.fetch("applyEndPatternLast", false), "applyEndPatternLast")).freeze
       end
 
       def compile_group(value, depth)
-        raise GrammarError, "pattern group has incompatible fields" unless (value.keys - %w[patterns comment]).empty?
+        raise GrammarError, "pattern group has incompatible fields" unless (value.keys - %w[patterns name comment]).empty?
 
         GroupRule.new(patterns: compile_patterns(value["patterns"], depth)).freeze
       end
 
-      def compile_captures(value)
+      def compile_captures(value, depth)
         return {}.freeze if value.nil?
         object(value, "captures")
 
         value.to_h do |index, capture|
           raise GrammarError, "capture keys must be decimal indexes" unless index.is_a?(String) && index.match?(/\A\d{1,3}\z/)
           object(capture, "capture")
-          unknown = capture.keys - %w[name comment]
+          unknown = capture.keys - %w[name patterns comment]
           raise GrammarError, "unsupported capture key #{unknown.first.inspect}" unless unknown.empty?
 
-          [Integer(index, 10), scope_token(string(capture["name"], "capture name"))]
+          patterns = compile_patterns(capture["patterns"], depth) if capture.key?("patterns")
+          [Integer(index, 10), Capture.new(token: optional_token(capture["name"]), patterns: patterns).freeze]
         end.freeze
       end
 
@@ -221,7 +257,7 @@ module Antares
       def validate_regexp(source, field)
         raise ResourceLimitError, "#{field} regex exceeds #{MAX_REGEX_BYTES} bytes" if source.bytesize > MAX_REGEX_BYTES
 
-        Regexp.new(source)
+        Pattern.new(source)
       rescue RegexpError => error
         raise GrammarError, "invalid #{field} regex: #{error.message.byteslice(0, 256)}"
       end
@@ -241,7 +277,17 @@ module Antares
             seen[rule.object_id] = true
             validate_includes(rule.patterns, repository, seen)
           end
+          capture_patterns(rule).each { |nested| validate_includes(nested, repository, seen) }
         end
+      end
+
+      def capture_patterns(rule)
+        captures = case rule
+        when MatchRule then rule.captures.values
+        when BeginRule then rule.begin_captures.values + rule.end_captures.values
+        else []
+        end
+        captures.filter_map(&:patterns)
       end
 
       def optional_token(value)
@@ -263,12 +309,12 @@ module Antares
       end
 
       def boolean(value, name)
-        raise GrammarError, "#{name} must be true or false" unless value == true || value == false
+        raise GrammarError, "#{name} must be true or false" unless [true, false, 0, 1].include?(value)
 
-        value
+        [true, 1].include?(value)
       end
     end
     private_constant :Compiler
-    private_class_method :parse, :token_for_scope
+    private_class_method :parse, :token_for_scope, :token_for_name
   end
 end
