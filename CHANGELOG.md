@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Fix stale tokens after a deletion at the top of a document is undone, and after an edit that changes how the rule ending the previous line matches.
+- Fix window tokens that depended on the order in which lines were read, and a timeout that could interrupt the caller after highlighting returned.
 - Certify lexers with a checkpoint at every line and more distant-closure probes. Nine lexers become incremental; Elixir, JavaScript, Lua, Markdown, PowerShell, TypeScript, and 18 others whose rules look past the edited line now use window mode.
+- Share one scan between neighbouring lines in window mode, and stop rebuilding per-line caches on each edit.
 
 ## 0.3.0 — 2026-09-25
 

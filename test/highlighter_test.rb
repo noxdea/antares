@@ -109,6 +109,29 @@ class HighlighterTest < Minitest::Test
     assert_equal :window, Antares.compatible?(Class.new(Rouge::Lexers::Ruby))
   end
 
+  def test_window_tokens_do_not_depend_on_the_order_lines_are_read
+    lines = ["/*\n"] + Array.new(8, "inside\n") + ["*/\n"] + Array.new(200, "int x;\n")
+    options = {lexer: Rouge::Lexers::C.new, strategy: :window, window_context: 5}
+    backwards = highlighter(lines, **options)
+    rows = (0...lines.length).to_a.reverse.map { |index| backwards.tokens_for(index) }.reverse
+
+    assert_equal [["Comment.Multiline", "inside\n"]], names([rows[4]]).first
+    assert_equal names(highlighter(lines, **options).tokens_in(0..4)), names(rows[0..4])
+  end
+
+  def test_window_reads_line_by_line_without_lexing_the_context_for_each_line
+    lines = Array.new(1000) { |index| "value_#{index} = #{index}\n" }
+    [{}, {max_lines: 10}].each do |limits|
+      reads = 0
+      driver = Antares::Highlighter.new(lexer: Rouge::Lexers::Ruby.new, strategy: :window, **limits,
+        lines: ->(index) { reads += 1; lines[index] }, line_count: -> { lines.length })
+      rows = (500...560).map { |index| driver.tokens_for(index).map(&:last).join }
+
+      assert_equal lines[500...560], rows
+      assert_operator reads, :<, 600
+    end
+  end
+
   def test_line_provider_validation_accepts_one_separator_only
     assert_equal "name", highlighter(["name".encode(Encoding::US_ASCII)]).tokens_for(0).map(&:last).join
     assert_equal "name\r\n", highlighter(["name\r\n"]).tokens_for(0).map(&:last).join

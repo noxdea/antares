@@ -5,6 +5,11 @@ require "timeout"
 module Antares
   class Highlighter
     STRATEGIES = %i[auto incremental window full].freeze
+    # Window mode lexes past the requested line and caches the lines that still
+    # saw WINDOW_LOOKAHEAD following ones, so line-by-line readers share a scan.
+    WINDOW_AHEAD = 96
+    WINDOW_LOOKAHEAD = 32
+    private_constant :WINDOW_AHEAD, :WINDOW_LOOKAHEAD
     attr_reader :strategy, :requested_strategy, :frontier, :checkpoints, :last_scanned_lines, :fallback_reason
 
     def initialize(lexer:, lines:, line_count:, strategy: :auto, checkpoint_interval: 64,
@@ -25,7 +30,7 @@ module Antares
       @checkpoint_interval, @window_context = checkpoint_interval, window_context
       @max_bytes, @max_lines, @max_line_bytes = max_bytes, max_lines, max_line_bytes
       @max_checkpoint_bytes, @max_seconds = max_checkpoint_bytes, max_seconds
-      @tokens, @fingerprints, @checkpoints = {}, {}, {}
+      @tokens, @fingerprints, @checkpoints = {}, [], {}
       @frontier = @last_scanned_lines = 0
       @count = count
       @dirty_until = 0
@@ -39,8 +44,8 @@ module Antares
 
     def tokens_for(index)
       validate_index(index)
-      advance(until_line: index) unless @tokens.key?(index) && index < frontier
-      @tokens.fetch(index) { plain(index) }
+      advance(until_line: index) unless @tokens[index] && index < frontier
+      @tokens[index] || plain(index)
     end
 
     def tokens_in(range)
@@ -48,7 +53,7 @@ module Antares
       return [] if indexes.empty?
       indexes.each { |index| validate_index(index) }
       advance(until_line: indexes.max, from_line: indexes.min)
-      indexes.map { |index| @tokens.fetch(index) { plain(index) } }
+      indexes.map { |index| @tokens[index] || plain(index) }
     end
 
     def structure
@@ -79,15 +84,15 @@ module Antares
       source_edit = @source_edit ? nil : (@source && [@source, @offsets, @count, from_line, removed, inserted])
       @last_scanned_lines = 0
       if strategy == :incremental
-        @tokens.delete_if { |line, _| line >= frontier } if @old_fingerprints
+        @tokens.slice!(frontier..) if @old_fingerprints
         start = @checkpoints.keys.select { |line| line <= restart_from && line <= frontier }.max || 0
         restart = @checkpoints.fetch(start)
-        shift_cache(@tokens, from_line, removed, inserted)
-        shift_cache(@fingerprints, from_line, removed, inserted)
-        shift_cache(@checkpoints, from_line, removed, inserted)
-        @old_fingerprints = @fingerprints.dup
+        @tokens[from_line, removed] = Array.new(inserted)
+        @fingerprints[from_line, removed] = Array.new(inserted)
+        shift_checkpoints(from_line, removed, inserted)
+        @old_fingerprints = @fingerprints
         @old_checkpoints = @checkpoints.dup
-        @fingerprints.delete_if { |line, _| line > start }
+        @fingerprints = @old_fingerprints[0..start]
         @checkpoints.delete_if { |line, _| line > start }
         @checkpoints[start] = restart
         # A deletion at the restart line shifts the old suffix's state onto it.
@@ -112,17 +117,15 @@ module Antares
       return self if @count.zero?
       validate_index(until_line)
       @last_scanned_lines = 0
-      return self if until_line < frontier && @tokens.key?(until_line) &&
-        (from_line.nil? || (from_line..until_line).all? { |line| @tokens.key?(line) })
-      Timeout.timeout(@max_seconds) do
-        if @count > @max_lines
-          fallback!(:window, "document exceeds #{@max_lines} lines")
-        end
-        case strategy
-        when :incremental then advance_incremental(until_line)
-        when :full then advance_full
-        when :window then advance_window(from_line || until_line, until_line)
-        end
+      return self if until_line < frontier && @tokens[until_line] &&
+        (from_line.nil? || (from_line..until_line).all? { |line| @tokens[line] })
+      fallback!(:window, "document exceeds #{@max_lines} lines") if @count > @max_lines && strategy != :window
+      # advance_window sets its own deadline. Two nested deadlines that expire
+      # together can interrupt the caller after this method has returned.
+      if strategy == :window
+        advance_window(from_line || until_line, until_line)
+      else
+        Timeout.timeout(@max_seconds) { strategy == :full ? advance_full : advance_incremental(until_line) }
       end
       self
     rescue ResourceLimitError, UnsupportedLexerError => error
@@ -146,6 +149,7 @@ module Antares
       if strategy == :incremental
         raise UnsupportedLexerError, "#{@lexer.class.tag} has a custom stream driver" unless LexerDriver.supported?(@lexer)
         @checkpoints[0] = LexerStateSnapshot.new(@lexer, max_bytes: @max_checkpoint_bytes)
+        @tokens = []
       end
     end
 
@@ -230,11 +234,8 @@ module Antares
       source = String.new(capacity: total)
       source << old_source.byteslice(0, prefix_bytes) << middle.join << old_source.byteslice(suffix_bytes..)
       delta = bytes - suffix_bytes
-      boundary = old_suffix + 1
-      while boundary <= old_count
-        offsets << old_offsets.fetch(boundary) + delta
-        boundary += 1
-      end
+      suffix_offsets = old_offsets[old_suffix + 1..old_count]
+      offsets.concat(delta.zero? ? suffix_offsets : suffix_offsets.map { |offset| offset + delta })
       @source, @offsets = source.freeze, offsets.freeze
     end
 
@@ -244,23 +245,24 @@ module Antares
         @tokens[line] = tokens
       end
       before = @driver.scanned_lines
+      checkpoint = @checkpoints.keys.select { |line| line <= frontier }.max
       @driver.advance(until_line: until_line) do |line, lexer|
         fingerprint = LexerStateSnapshot.fingerprint(lexer)
         previous = @old_fingerprints&.[](line)
         @fingerprints[line] = fingerprint
         @frontier = line
-        if line >= @dirty_until && previous == fingerprint && @tokens.key?(line)
+        if line >= @dirty_until && previous == fingerprint && @tokens[line]
           # Only the declared edited interval changed. Equal state at an aligned
           # old boundary makes the untouched cached suffix reusable.
-          @frontier += 1 while @tokens.key?(@frontier)
-          @fingerprints.merge!(@old_fingerprints.select { |position, _| position >= line && position <= frontier })
+          @frontier += 1 while @tokens[@frontier]
+          @fingerprints[line..] = @old_fingerprints[line..frontier]
           @checkpoints.merge!(@old_checkpoints.select { |position, _| position >= line && position <= frontier })
           @old_fingerprints = @old_checkpoints = nil
           frontier > until_line
         else
-          checkpoint = @checkpoints.keys.select { |position| position < line }.max || 0
           if line - checkpoint >= @checkpoint_interval || line == @count || @checkpoints.key?(line)
             @checkpoints[line] = LexerStateSnapshot.new(lexer, max_bytes: @max_checkpoint_bytes)
+            checkpoint = line
           end
           false
         end
@@ -282,28 +284,32 @@ module Antares
     rescue Timeout::Error, ResourceLimitError => error
       @fallback_reason = error.is_a?(Timeout::Error) ?
         "window lexing exceeded #{@max_seconds} seconds" : error.message
-      (first..last).each { |index| @tokens[index] = plain(index) }
-      @frontier = last + 1
+      (first..last).each { |index| @tokens[index] ||= plain(index) }
+      @frontier = [@frontier, last + 1].max
     end
 
     def window_tokens(first, last)
-      first = [first - @window_context, 0].max
+      finish = [last + WINDOW_AHEAD, @count - 1].min
       source = +""
       selected = []
-      (first..last).each do |index|
+      ([first - @window_context, 0].max..finish).each do |index|
         line = source_line(index)
         if line.bytesize > @max_line_bytes || source.bytesize + line.bytesize > @max_bytes
-          @tokens[index] = plain(index)
+          break finish = index - 1 if index > last
+
+          @tokens[index] ||= plain(index) if index >= first
         else
           selected << index
           source << line
         end
       end
-      unless selected.empty?
-        rows = split_tokens(fresh_lexer.lex(source), 0)
-        selected.each_with_index { |index, offset| @tokens[index] = rows.fetch(offset, [].freeze) }
+      cached = [last, finish == @count - 1 ? finish : finish - WINDOW_LOOKAHEAD].max
+      rows = selected.empty? ? {} : split_tokens(fresh_lexer.lex(source), 0)
+      # Context lines are not cached: they were lexed with less context than promised.
+      selected.each_with_index do |index, offset|
+        @tokens[index] ||= rows.fetch(offset, [].freeze) if index.between?(first, cached)
       end
-      @frontier = last + 1
+      @frontier = [@frontier, cached + 1].max
       @last_scanned_lines = selected.length
     end
 
@@ -335,28 +341,22 @@ module Antares
       @strategy, @fallback_reason = strategy, reason
       @source_edit = nil
       @driver = @source = @offsets = nil
-      @tokens.clear
+      @tokens = {}
       @checkpoints.clear
       @fingerprints.clear
       @old_fingerprints = @old_checkpoints = nil
       @frontier = 0
     end
 
-    def shift_cache(cache, first, removed, inserted)
+    def shift_checkpoints(first, removed, inserted)
       delta = inserted - removed
-      if delta.zero?
-        removed.times { |offset| cache.delete(first + offset) }
-        return
-      end
-      shifted = {}
-      cache.each do |line, value|
+      @checkpoints = @checkpoints.each_with_object({}) do |(line, value), shifted|
         if line < first
           shifted[line] = value
         elsif line >= first + removed
           shifted[line + delta] = value
         end
       end
-      cache.replace(shifted)
     end
 
     def stabilize_structure(from_line)

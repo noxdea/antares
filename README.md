@@ -187,7 +187,7 @@ Pass options to `Antares::Highlighter.new`:
 |----------|----------|
 | `:auto` | Uses the verdict bundled for the exact Rouge version. Unknown versions and lexers use `:window`. |
 | `:incremental` | Forces state snapshots and convergence. Use only for certified lexers. |
-| `:window` | Restarts from the root state up to `window_context` lines before the requested range. |
+| `:window` | Restarts from the root state up to `window_context` lines before the requested range, and caches some following lines for callers that read line by line. |
 | `:full` | Runs Rouge over the complete bounded document after every edit. |
 
 Exceeding a source limit switches to window mode. Oversized lines and timed-out
