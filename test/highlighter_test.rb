@@ -31,6 +31,28 @@ class HighlighterTest < Minitest::Test
     assert_empty driver.tokens_for(4)
   end
 
+  # Trying only the rules that can match the next character must not change a token.
+  def test_window_tokens_match_rouge_for_every_lexer
+    Rouge::Lexer.all.each do |klass|
+      source = LexerCompatibility.samples(klass)[1].lines.first(60)
+      expected = LexerCompatibility.rows(klass.new, source.join, source.length)
+      assert_equal expected, names(highlighter(source, lexer: klass.new, strategy: :window, max_seconds: 60).tokens_in(0...source.length)), klass.tag
+    end
+  end
+
+  def test_rules_with_unusual_beginnings_are_still_tried
+    tokens = Rouge::Token::Tokens
+    expressions = [/a?b/, /(a)?c/, /[a-c]*d/, /(?:e|f)g/, /h|i/, /J/i, / k # comment/x, /(?<=k)l/, /\[\]m/, /(n)(o)?/, /[^\W\d_a-z]/,
+      /\d+?x/, /[&&[p]]|q/, /(r|s)t/, /(?i)u/, /v{0}w/, /v{2}/, /é/, /ß/i, /\u{79}/, /\x7a/, /\s/]
+    lexer = Class.new(Rouge::RegexLexer) do
+      state(:root) { expressions.each_with_index { |regexp, index| rule regexp, index.even? ? tokens::Name : tokens::Keyword } }
+    end
+    random = Random.new(1)
+    source = Array.new(400) { Array.new(12) { "abcdefghiJjklmnopqrstuUvwxyzZ019_[] é日".chars.sample(random: random) }.join + "\n" }
+    expected = LexerCompatibility.rows(lexer.new, source.join, source.length)
+    assert_equal expected, names(highlighter(source, lexer: lexer.new, strategy: :window, window_context: 400, max_seconds: 60).tokens_in(0...source.length))
+  end
+
   def test_incremental_convergence_reuses_untouched_suffix_and_sparse_checkpoints
     lines = Array.new(5000) { |index| "value_#{index} = #{index}\n" }
     driver = highlighter(lines, strategy: :incremental, max_seconds: 5)

@@ -12,11 +12,12 @@ module Antares
       lexer.is_a?(Rouge::RegexLexer) && lexer.method(:stream_tokens).owner == Rouge::RegexLexer
     end
 
-    def initialize(lexer, source, offsets, start_line: 0, &emit)
+    def initialize(lexer, source, offsets, start_line: 0, filter: RuleFilter.new, &emit)
       raise UnsupportedLexerError, "#{lexer.class.tag} has a custom stream driver" unless self.class.supported?(lexer)
       @lexer = lexer
       @source = source
       @offsets = offsets
+      @filter = filter
       @line = start_line
       @scanned_lines = 0
       @emit = emit
@@ -34,7 +35,7 @@ module Antares
     def advance(until_line:)
       until scanner.eos? || line > until_line
         before = scanner.pos
-        success = lexer.step(lexer.state, scanner)
+        success = lexer.step(@filter.narrow(lexer.state, @source.getbyte(before)), scanner)
         token(Rouge::Token::Tokens::Error, scanner.getch) unless success
         if scanner.pos > before && @tokens.empty? && scanner.pos == @offsets[line]
           return if block_given? && yield(line, lexer)
@@ -52,14 +53,17 @@ module Antares
 
     def token(type, value)
       return if value.nil? || value.empty?
+      return append(type, value) unless value.include?("\n")
+
       value.each_line do |part|
-        if @tokens.last&.first == type
-          @tokens.last[1] << part
-        else
-          @tokens << [type, part.dup]
-        end
+        append(type, part)
         finish_line if part.end_with?("\n")
       end
+    end
+
+    def append(type, part)
+      last = @tokens.last
+      last && last[0] == type ? last[1] << part : @tokens << [type, part.dup]
     end
 
     def finish_line

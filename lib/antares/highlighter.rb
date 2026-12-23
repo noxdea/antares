@@ -34,6 +34,7 @@ module Antares
       @frontier = @last_scanned_lines = 0
       @count = count
       @dirty_until = 0
+      @filter = RuleFilter.new
       initialize_lexer
     rescue UnsupportedLexerError => error
       raise unless strategy == :auto || strategy == :window || strategy == :full
@@ -241,7 +242,7 @@ module Antares
 
     def advance_incremental(until_line)
       build_source
-      @driver ||= LexerDriver.new(@lexer, @source, @offsets, start_line: frontier) do |line, tokens|
+      @driver ||= LexerDriver.new(@lexer, @source, @offsets, start_line: frontier, filter: @filter) do |line, tokens|
         @tokens[line] = tokens
       end
       before = @driver.scanned_lines
@@ -291,6 +292,7 @@ module Antares
     def window_tokens(first, last)
       finish = [last + WINDOW_AHEAD, @count - 1].min
       source = +""
+      offsets = [0]
       selected = []
       ([first - @window_context, 0].max..finish).each do |index|
         line = source_line(index)
@@ -301,16 +303,27 @@ module Antares
         else
           selected << index
           source << line
+          offsets << source.bytesize
         end
       end
       cached = [last, finish == @count - 1 ? finish : finish - WINDOW_LOOKAHEAD].max
-      rows = selected.empty? ? {} : split_tokens(fresh_lexer.lex(source), 0)
+      rows = window_rows(source, offsets)
       # Context lines are not cached: they were lexed with less context than promised.
       selected.each_with_index do |index, offset|
         @tokens[index] ||= rows.fetch(offset, [].freeze) if index.between?(first, cached)
       end
       @frontier = [@frontier, cached + 1].max
       @last_scanned_lines = selected.length
+    end
+
+    def window_rows(source, offsets)
+      lexer = fresh_lexer
+      return split_tokens(lexer.lex(source), 0) unless LexerDriver.supported?(lexer)
+
+      rows = {}
+      LexerDriver.new(lexer, source, offsets, filter: @filter) { |line, tokens| rows[line] = tokens }
+        .advance(until_line: offsets.length)
+      rows
     end
 
     def split_tokens(tokens, first)

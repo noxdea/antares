@@ -18,6 +18,7 @@ end
 
 require_relative "antares/compatibility"
 require_relative "antares/lexer_state_snapshot"
+require_relative "antares/rule_filter"
 require_relative "antares/lexer_driver"
 require_relative "antares/highlighter"
 require_relative "antares/structure"
