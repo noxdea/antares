@@ -193,8 +193,9 @@ Pass options to `Antares::Highlighter.new`:
 | `:window` | Restarts from the root state up to `window_context` lines before the requested range, and caches some following lines for callers that read line by line. |
 | `:full` | Runs Rouge over the complete bounded document after every edit. |
 
-Exceeding a source limit switches to window mode. Oversized lines and timed-out
-ranges return complete plain-text tokens. `fallback_reason` explains the
+Exceeding a source limit switches to window mode, and so does incremental lexing
+that times out. Oversized lines and ranges that time out in the other modes return
+complete plain-text tokens. `fallback_reason` explains the
 transition. These limits also apply to `:full`.
 
 ## How It Works
@@ -212,9 +213,11 @@ delegate lexers, and heredoc queues. Checkpoints are created after complete rule
 callbacks because Rouge expressions can consume multiple lines or inspect
 surrounding text.
 
-Some grammars are inherently nonlocal. For example, adding a distant `=end` can
-change how Rouge classifies an earlier unmatched Ruby `=begin`. Such lexers use
-window mode instead of unsafe incremental highlighting.
+Some expressions read far ahead. For example, adding a distant `=end` can change
+how Rouge classifies an earlier unmatched Ruby `=begin`. Antares records where
+such expressions were tried, tries them again after an edit, and starts from the
+first line whose result changed. The few lexers that still fail the compatibility
+tests use window mode.
 
 ## Compatibility
 

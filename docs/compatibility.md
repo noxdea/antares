@@ -5,236 +5,236 @@ Generated for Rouge 5.1.0: three source variants, 50 deterministic edits each, a
 | Lexer | Strategy | Passing checks | First failure |
 |---|---|---:|---|
 | `abap` | `incremental` | 189/189 |  |
-| `actionscript` | `window` | 167/189 | token_mismatch |
+| `actionscript` | `incremental` | 189/189 |  |
 | `ada` | `incremental` | 189/189 |  |
-| `addmusick` | `window` | 184/189 | token_mismatch |
-| `apache` | `window` | 188/189 | nonlocal_token |
-| `apex` | `window` | 187/189 | nonlocal_token |
-| `apiblueprint` | `window` | 126/189 | token_mismatch |
-| `apple_script` | `window` | 181/189 | token_mismatch |
+| `addmusick` | `incremental` | 189/189 |  |
+| `apache` | `incremental` | 189/189 |  |
+| `apex` | `incremental` | 189/189 |  |
+| `apiblueprint` | `incremental` | 189/189 |  |
+| `apple_script` | `incremental` | 189/189 |  |
 | `armasm` | `incremental` | 189/189 |  |
 | `augeas` | `incremental` | 189/189 |  |
-| `awk` | `window` | 185/189 | nonlocal_token |
+| `awk` | `incremental` | 189/189 |  |
 | `batchfile` | `incremental` | 189/189 |  |
-| `bbcbasic` | `window` | 184/189 | token_mismatch |
+| `bbcbasic` | `incremental` | 189/189 |  |
 | `bibtex` | `incremental` | 189/189 |  |
-| `bicep` | `window` | 171/189 | token_mismatch |
+| `bicep` | `incremental` | 189/189 |  |
 | `biml` | `incremental` | 189/189 |  |
 | `bpf` | `incremental` | 189/189 |  |
 | `brainfuck` | `incremental` | 189/189 |  |
 | `brightscript` | `incremental` | 189/189 |  |
 | `bsl` | `incremental` | 189/189 |  |
-| `c` | `window` | 182/189 | token_mismatch |
-| `ceylon` | `window` | 182/189 | token_mismatch |
-| `cfscript` | `window` | 175/189 | nonlocal_token |
+| `c` | `incremental` | 189/189 |  |
+| `ceylon` | `incremental` | 189/189 |  |
+| `cfscript` | `incremental` | 189/189 |  |
 | `cisco_ios` | `incremental` | 189/189 |  |
 | `clean` | `incremental` | 189/189 |  |
-| `clojure` | `window` | 184/189 | token_mismatch |
+| `clojure` | `incremental` | 189/189 |  |
 | `cmake` | `incremental` | 189/189 |  |
-| `cmhg` | `window` | 183/189 | token_mismatch |
+| `cmhg` | `incremental` | 189/189 |  |
 | `cobol` | `incremental` | 189/189 |  |
-| `codeowners` | `window` | 187/189 | nonlocal_token |
+| `codeowners` | `incremental` | 189/189 |  |
 | `coffeescript` | `incremental` | 189/189 |  |
-| `common_lisp` | `window` | 180/189 | token_mismatch |
+| `common_lisp` | `incremental` | 189/189 |  |
 | `conf` | `incremental` | 189/189 |  |
 | `console` | `window` | 0/189 | Antares::UnsupportedLexerError |
-| `cpp` | `window` | 185/189 | token_mismatch |
-| `crystal` | `window` | 187/189 | nonlocal_token |
-| `csharp` | `window` | 186/189 | token_mismatch |
-| `css` | `window` | 159/189 | token_mismatch |
-| `csvs` | `window` | 179/189 | token_mismatch |
-| `cuda` | `window` | 179/189 | token_mismatch |
-| `cypher` | `window` | 174/189 | token_mismatch |
+| `cpp` | `incremental` | 189/189 |  |
+| `crystal` | `incremental` | 189/189 |  |
+| `csharp` | `incremental` | 189/189 |  |
+| `css` | `incremental` | 189/189 |  |
+| `csvs` | `incremental` | 189/189 |  |
+| `cuda` | `incremental` | 189/189 |  |
+| `cypher` | `incremental` | 189/189 |  |
 | `cython` | `incremental` | 189/189 |  |
-| `d` | `window` | 176/189 | token_mismatch |
+| `d` | `incremental` | 189/189 |  |
 | `dafny` | `incremental` | 189/189 |  |
-| `dart` | `window` | 187/189 | nonlocal_token |
-| `datastudio` | `window` | 187/189 | nonlocal_token |
+| `dart` | `incremental` | 189/189 |  |
+| `datastudio` | `incremental` | 189/189 |  |
 | `diff` | `incremental` | 189/189 |  |
 | `digdag` | `incremental` | 189/189 |  |
 | `docker` | `incremental` | 189/189 |  |
-| `dot` | `window` | 182/189 | token_mismatch |
-| `dylan` | `window` | 185/189 | token_mismatch |
-| `ecl` | `window` | 166/189 | token_mismatch |
+| `dot` | `incremental` | 189/189 |  |
+| `dylan` | `incremental` | 189/189 |  |
+| `ecl` | `incremental` | 189/189 |  |
 | `eex` | `incremental` | 189/189 |  |
 | `eiffel` | `incremental` | 189/189 |  |
-| `elixir` | `window` | 187/189 | nonlocal_token |
+| `elixir` | `incremental` | 189/189 |  |
 | `elm` | `incremental` | 189/189 |  |
 | `email` | `incremental` | 189/189 |  |
 | `epp` | `incremental` | 189/189 |  |
 | `erb` | `incremental` | 189/189 |  |
 | `erlang` | `incremental` | 189/189 |  |
 | `escape` | `window` | 0/189 | Antares::UnsupportedLexerError |
-| `factor` | `window` | 184/189 | token_mismatch |
+| `factor` | `incremental` | 189/189 |  |
 | `fluent` | `incremental` | 189/189 |  |
 | `fortran` | `incremental` | 189/189 |  |
-| `freefem` | `window` | 185/189 | token_mismatch |
+| `freefem` | `incremental` | 189/189 |  |
 | `fsharp` | `incremental` | 189/189 |  |
 | `gdscript` | `incremental` | 189/189 |  |
-| `ghc-cmm` | `window` | 182/189 | token_mismatch |
-| `ghc-core` | `window` | 180/189 | token_mismatch |
-| `gherkin` | `window` | 187/189 | nonlocal_token |
-| `gjs` | `window` | 188/189 | nonlocal_token |
-| `glsl` | `window` | 162/189 | token_mismatch |
-| `go` | `window` | 184/189 | token_mismatch |
-| `gradle` | `window` | 167/189 | token_mismatch |
-| `graphql` | `window` | 187/189 | nonlocal_token |
-| `groovy` | `window` | 177/189 | token_mismatch |
-| `gts` | `window` | 188/189 | nonlocal_token |
-| `hack` | `window` | 177/189 | nonlocal_token |
+| `ghc-cmm` | `incremental` | 189/189 |  |
+| `ghc-core` | `incremental` | 189/189 |  |
+| `gherkin` | `incremental` | 189/189 |  |
+| `gjs` | `incremental` | 189/189 |  |
+| `glsl` | `incremental` | 189/189 |  |
+| `go` | `incremental` | 189/189 |  |
+| `gradle` | `incremental` | 189/189 |  |
+| `graphql` | `incremental` | 189/189 |  |
+| `groovy` | `incremental` | 189/189 |  |
+| `gts` | `incremental` | 189/189 |  |
+| `hack` | `incremental` | 189/189 |  |
 | `haml` | `incremental` | 189/189 |  |
 | `handlebars` | `incremental` | 189/189 |  |
 | `haskell` | `incremental` | 189/189 |  |
-| `haxe` | `window` | 187/189 | nonlocal_token |
+| `haxe` | `incremental` | 189/189 |  |
 | `hcl` | `incremental` | 189/189 |  |
-| `hlsl` | `window` | 186/189 | token_mismatch |
+| `hlsl` | `incremental` | 189/189 |  |
 | `hocon` | `incremental` | 189/189 |  |
 | `hql` | `incremental` | 189/189 |  |
 | `html` | `incremental` | 189/189 |  |
 | `http` | `incremental` | 189/189 |  |
-| `hylang` | `window` | 185/189 | nonlocal_token |
+| `hylang` | `incremental` | 189/189 |  |
 | `idlang` | `incremental` | 189/189 |  |
 | `idris` | `incremental` | 189/189 |  |
-| `iecst` | `window` | 168/189 | token_mismatch |
-| `igorpro` | `window` | 181/189 | nonlocal_token |
+| `iecst` | `incremental` | 189/189 |  |
+| `igorpro` | `incremental` | 189/189 |  |
 | `ini` | `incremental` | 189/189 |  |
-| `io` | `window` | 181/189 | token_mismatch |
+| `io` | `incremental` | 189/189 |  |
 | `irb` | `window` | 0/189 | Antares::UnsupportedLexerError |
-| `irb_output` | `window` | 187/189 | nonlocal_token |
+| `irb_output` | `incremental` | 189/189 |  |
 | `isabelle` | `incremental` | 189/189 |  |
-| `isbl` | `window` | 166/189 | token_mismatch |
+| `isbl` | `incremental` | 189/189 |  |
 | `j` | `incremental` | 189/189 |  |
-| `janet` | `window` | 187/189 | nonlocal_token |
-| `java` | `window` | 168/189 | token_mismatch |
-| `javascript` | `window` | 188/189 | nonlocal_token |
+| `janet` | `incremental` | 189/189 |  |
+| `java` | `incremental` | 189/189 |  |
+| `javascript` | `incremental` | 189/189 |  |
 | `jinja` | `incremental` | 189/189 |  |
 | `jsl` | `incremental` | 189/189 |  |
 | `json` | `incremental` | 189/189 |  |
 | `json-doc` | `incremental` | 189/189 |  |
-| `json5` | `window` | 187/189 | nonlocal_token |
-| `jsonnet` | `window` | 183/189 | token_mismatch |
+| `json5` | `incremental` | 189/189 |  |
+| `jsonnet` | `incremental` | 189/189 |  |
 | `jsp` | `window` | 178/189 | token_mismatch |
-| `jsx` | `window` | 182/189 | token_mismatch |
+| `jsx` | `incremental` | 189/189 |  |
 | `julia` | `incremental` | 189/189 |  |
-| `kick_assembler` | `window` | 175/189 | token_mismatch |
-| `kotlin` | `window` | 187/189 | nonlocal_token |
-| `lasso` | `window` | 169/189 | token_mismatch |
+| `kick_assembler` | `incremental` | 189/189 |  |
+| `kotlin` | `incremental` | 189/189 |  |
+| `lasso` | `incremental` | 189/189 |  |
 | `lean` | `incremental` | 189/189 |  |
 | `liquid` | `incremental` | 189/189 |  |
 | `literate_coffeescript` | `incremental` | 189/189 |  |
 | `literate_haskell` | `incremental` | 189/189 |  |
-| `livescript` | `window` | 173/189 | token_mismatch |
-| `llvm` | `window` | 175/189 | token_mismatch |
-| `lua` | `window` | 187/189 | nonlocal_token |
-| `lustre` | `window` | 185/189 | nonlocal_token |
-| `lutin` | `window` | 172/189 | token_mismatch |
+| `livescript` | `incremental` | 189/189 |  |
+| `llvm` | `incremental` | 189/189 |  |
+| `lua` | `incremental` | 189/189 |  |
+| `lustre` | `incremental` | 189/189 |  |
+| `lutin` | `incremental` | 189/189 |  |
 | `m68k` | `incremental` | 189/189 |  |
 | `magik` | `incremental` | 189/189 |  |
-| `make` | `window` | 180/189 | token_mismatch |
-| `markdown` | `window` | 187/189 | nonlocal_token |
-| `mason` | `window` | 188/189 | token_mismatch |
-| `mathematica` | `window` | 184/189 | token_mismatch |
-| `matlab` | `window` | 187/189 | nonlocal_token |
+| `make` | `incremental` | 189/189 |  |
+| `markdown` | `incremental` | 189/189 |  |
+| `mason` | `incremental` | 189/189 |  |
+| `mathematica` | `incremental` | 189/189 |  |
+| `matlab` | `incremental` | 189/189 |  |
 | `meson` | `incremental` | 189/189 |  |
-| `minizinc` | `window` | 176/189 | token_mismatch |
+| `minizinc` | `incremental` | 189/189 |  |
 | `mojo` | `incremental` | 189/189 |  |
-| `moonscript` | `window` | 187/189 | nonlocal_token |
-| `mosel` | `window` | 187/189 | nonlocal_token |
+| `moonscript` | `incremental` | 189/189 |  |
+| `mosel` | `incremental` | 189/189 |  |
 | `msgtrans` | `incremental` | 189/189 |  |
 | `mxml` | `incremental` | 189/189 |  |
-| `nasm` | `window` | 183/189 | nonlocal_token |
+| `nasm` | `incremental` | 189/189 |  |
 | `nesasm` | `incremental` | 189/189 |  |
 | `nginx` | `incremental` | 189/189 |  |
 | `nial` | `incremental` | 189/189 |  |
 | `nim` | `incremental` | 189/189 |  |
 | `nix` | `incremental` | 189/189 |  |
-| `objective_c` | `window` | 187/189 | nonlocal_token |
-| `objective_cpp` | `window` | 185/189 | token_mismatch |
+| `objective_c` | `incremental` | 189/189 |  |
+| `objective_cpp` | `incremental` | 189/189 |  |
 | `ocaml` | `incremental` | 189/189 |  |
 | `ocl` | `incremental` | 189/189 |  |
-| `openedge` | `window` | 183/189 | nonlocal_token |
+| `openedge` | `incremental` | 189/189 |  |
 | `opentype_feature_file` | `incremental` | 189/189 |  |
-| `p4` | `window` | 183/189 | nonlocal_token |
-| `pascal` | `window` | 167/189 | token_mismatch |
+| `p4` | `incremental` | 189/189 |  |
+| `pascal` | `incremental` | 189/189 |  |
 | `pdf` | `incremental` | 189/189 |  |
 | `perl` | `incremental` | 189/189 |  |
-| `php` | `window` | 177/189 | nonlocal_token |
+| `php` | `incremental` | 189/189 |  |
 | `plaintext` | `window` | 0/189 | Antares::UnsupportedLexerError |
-| `plist` | `window` | 163/189 | token_mismatch |
+| `plist` | `incremental` | 189/189 |  |
 | `plsql` | `incremental` | 189/189 |  |
-| `pony` | `window` | 170/189 | token_mismatch |
+| `pony` | `incremental` | 189/189 |  |
 | `postscript` | `incremental` | 189/189 |  |
-| `powershell` | `window` | 187/189 | nonlocal_token |
-| `praat` | `window` | 182/189 | token_mismatch |
-| `prolog` | `window` | 162/189 | token_mismatch |
+| `powershell` | `incremental` | 189/189 |  |
+| `praat` | `incremental` | 189/189 |  |
+| `prolog` | `incremental` | 189/189 |  |
 | `prometheus` | `incremental` | 189/189 |  |
 | `properties` | `incremental` | 189/189 |  |
-| `protobuf` | `window` | 181/189 | token_mismatch |
-| `puppet` | `window` | 181/189 | nonlocal_token |
+| `protobuf` | `incremental` | 189/189 |  |
+| `puppet` | `incremental` | 189/189 |  |
 | `python` | `incremental` | 189/189 |  |
 | `q` | `incremental` | 189/189 |  |
-| `qml` | `window` | 188/189 | nonlocal_token |
-| `r` | `window` | 160/189 | token_mismatch |
-| `racket` | `window` | 181/189 | token_mismatch |
+| `qml` | `incremental` | 189/189 |  |
+| `r` | `incremental` | 189/189 |  |
+| `racket` | `incremental` | 189/189 |  |
 | `reasonml` | `incremental` | 189/189 |  |
-| `rego` | `window` | 185/189 | nonlocal_token |
+| `rego` | `incremental` | 189/189 |  |
 | `rescript` | `incremental` | 189/189 |  |
 | `rml` | `incremental` | 189/189 |  |
 | `robot_framework` | `incremental` | 189/189 |  |
 | `rocq` | `incremental` | 189/189 |  |
-| `ruby` | `window` | 179/189 | nonlocal_token |
+| `ruby` | `incremental` | 189/189 |  |
 | `rust` | `incremental` | 189/189 |  |
-| `sas` | `window` | 185/189 | token_mismatch |
+| `sas` | `incremental` | 189/189 |  |
 | `sass` | `incremental` | 189/189 |  |
-| `scala` | `window` | 181/189 | token_mismatch |
-| `scheme` | `window` | 185/189 | nonlocal_token |
-| `scss` | `window` | 187/189 | nonlocal_token |
-| `sed` | `window` | 188/189 | token_mismatch |
+| `scala` | `incremental` | 189/189 |  |
+| `scheme` | `incremental` | 189/189 |  |
+| `scss` | `incremental` | 189/189 |  |
+| `sed` | `incremental` | 189/189 |  |
 | `shell` | `incremental` | 189/189 |  |
-| `sieve` | `window` | 187/189 | nonlocal_token |
-| `slice` | `window` | 187/189 | nonlocal_token |
+| `sieve` | `incremental` | 189/189 |  |
+| `slice` | `incremental` | 189/189 |  |
 | `slim` | `window` | 188/189 | nonlocal_token |
-| `smalltalk` | `window` | 175/189 | token_mismatch |
+| `smalltalk` | `incremental` | 189/189 |  |
 | `smarty` | `incremental` | 189/189 |  |
 | `sml` | `incremental` | 189/189 |  |
-| `sparql` | `window` | 186/189 | nonlocal_token |
-| `sqf` | `window` | 187/189 | nonlocal_token |
+| `sparql` | `incremental` | 189/189 |  |
+| `sqf` | `incremental` | 189/189 |  |
 | `sql` | `incremental` | 189/189 |  |
 | `ssh` | `incremental` | 189/189 |  |
-| `stan` | `window` | 80/189 | token_mismatch |
-| `stata` | `window` | 185/189 | token_mismatch |
-| `supercollider` | `window` | 176/189 | token_mismatch |
+| `stan` | `window` | 100/189 | RuntimeError |
+| `stata` | `incremental` | 189/189 |  |
+| `supercollider` | `incremental` | 189/189 |  |
 | `svelte` | `incremental` | 189/189 |  |
 | `swift` | `incremental` | 189/189 |  |
 | `systemd` | `incremental` | 189/189 |  |
-| `syzlang` | `window` | 183/189 | nonlocal_token |
-| `syzprog` | `window` | 187/189 | nonlocal_token |
+| `syzlang` | `incremental` | 189/189 |  |
+| `syzprog` | `incremental` | 189/189 |  |
 | `tap` | `incremental` | 189/189 |  |
-| `tcl` | `window` | 187/189 | nonlocal_token |
+| `tcl` | `incremental` | 189/189 |  |
 | `terraform` | `incremental` | 189/189 |  |
 | `tex` | `incremental` | 189/189 |  |
 | `thrift` | `incremental` | 189/189 |  |
 | `toml` | `incremental` | 189/189 |  |
-| `tsx` | `window` | 187/189 | token_mismatch |
-| `ttcn3` | `window` | 187/189 | nonlocal_token |
+| `tsx` | `incremental` | 189/189 |  |
+| `ttcn3` | `incremental` | 189/189 |  |
 | `tulip` | `incremental` | 189/189 |  |
-| `turtle` | `window` | 171/189 | token_mismatch |
+| `turtle` | `incremental` | 189/189 |  |
 | `twig` | `incremental` | 189/189 |  |
-| `typescript` | `window` | 188/189 | nonlocal_token |
-| `vala` | `window` | 187/189 | nonlocal_token |
+| `typescript` | `incremental` | 189/189 |  |
+| `vala` | `incremental` | 189/189 |  |
 | `vb` | `incremental` | 189/189 |  |
-| `vcl` | `window` | 184/189 | token_mismatch |
-| `velocity` | `window` | 180/189 | token_mismatch |
-| `verilog` | `window` | 184/189 | token_mismatch |
-| `veryl` | `window` | 175/189 | token_mismatch |
-| `vhdl` | `window` | 168/189 | token_mismatch |
+| `vcl` | `incremental` | 189/189 |  |
+| `velocity` | `incremental` | 189/189 |  |
+| `verilog` | `incremental` | 189/189 |  |
+| `veryl` | `incremental` | 189/189 |  |
+| `vhdl` | `incremental` | 189/189 |  |
 | `viml` | `incremental` | 189/189 |  |
 | `vue` | `incremental` | 189/189 |  |
-| `wollok` | `window` | 176/189 | token_mismatch |
+| `wollok` | `incremental` | 189/189 |  |
 | `xml` | `incremental` | 189/189 |  |
 | `xojo` | `incremental` | 189/189 |  |
-| `xpath` | `window` | 177/189 | nonlocal_token |
-| `xquery` | `window` | 177/189 | nonlocal_token |
+| `xpath` | `incremental` | 189/189 |  |
+| `xquery` | `incremental` | 189/189 |  |
 | `yaml` | `incremental` | 189/189 |  |
-| `yang` | `window` | 177/189 | nonlocal_token |
+| `yang` | `incremental` | 189/189 |  |
 | `zig` | `incremental` | 189/189 |  |

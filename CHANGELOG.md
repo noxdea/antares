@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- Highlight 227 of 234 lexers incrementally, up from 106, among them C, C++, C#, CSS, Go, Java, JavaScript, Markdown, Ruby,
+  and TypeScript. Expressions that can read far ahead, such as those for block comments, are tried again after an edit.
+- Highlight whole JavaScript and TypeScript files in about an eighth of the time.
+- Read the surroundings of a line when the way to it from the top of the document takes too long, instead of returning plain text.
+
 ## 0.3.1 — 2026-12-24
 
 - Retokenize tmLanguage captures with their own `patterns`, accept `0`/`1` for `applyEndPatternLast` and includes of the grammar's own scope, and ignore capture indexes the expression lacks. Published grammars such as Go, Java, Rust, Python, and SQL now load.

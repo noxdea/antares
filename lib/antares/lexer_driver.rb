@@ -12,7 +12,9 @@ module Antares
       lexer.is_a?(Rouge::RegexLexer) && lexer.method(:stream_tokens).owner == Rouge::RegexLexer
     end
 
-    def initialize(lexer, source, offsets, start_line: 0, filter: RuleFilter.new, &emit)
+    # With probes: true, the block also gets the attempts that began in the line and could read far below it:
+    # [column, expression, matched bytes or nil].
+    def initialize(lexer, source, offsets, start_line: 0, filter: RuleFilter.new, probes: false, &emit)
       raise UnsupportedLexerError, "#{lexer.class.tag} has a custom stream driver" unless self.class.supported?(lexer)
       @lexer = lexer
       @source = source
@@ -22,6 +24,8 @@ module Antares
       @scanned_lines = 0
       @emit = emit
       @tokens = []
+      @record = probes
+      @probes = nil
       @scanner = StringScanner.new(source, fixed_anchor: true)
       @scanner.pos = offsets.fetch(start_line)
       lexer.instance_variable_set(:@current_stream, scanner)
@@ -35,7 +39,14 @@ module Antares
     def advance(until_line:)
       until scanner.eos? || line > until_line
         before = scanner.pos
-        success = lexer.step(@filter.narrow(lexer.state, @source.getbyte(before)), scanner)
+        state = @filter.narrow(lexer.state, @source.getbyte(before))
+        if @record && (far = @filter.far(state))
+          column = before - @offsets[line]
+          far.each do |regexp, near|
+            (@probes ||= []) << [column, regexp, scanner.match?(regexp)].freeze if !near || scanner.match?(near)
+          end
+        end
+        success = lexer.step(state, scanner)
         token(Rouge::Token::Tokens::Error, scanner.getch) unless success
         if scanner.pos > before && @tokens.empty? && scanner.pos == @offsets[line]
           return if block_given? && yield(line, lexer)
@@ -67,8 +78,9 @@ module Antares
     end
 
     def finish_line
-      @emit.call(line, @tokens.map { |pair| pair[1].freeze; pair.freeze }.freeze)
+      @emit.call(line, @tokens.map { |pair| pair[1].freeze; pair.freeze }.freeze, @probes)
       @tokens = []
+      @probes = nil
       @line += 1
       @scanned_lines += 1
     end

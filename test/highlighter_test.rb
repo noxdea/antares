@@ -93,6 +93,39 @@ class HighlighterTest < Minitest::Test
     assert_equal ["Name.Attribute", " one\n"], names([driver.tokens_for(0)]).first.last
   end
 
+  def test_text_far_below_can_change_the_lines_above
+    lines = ["int a; /* open\n"] + Array.new(300) { |index| "int b#{index}; // call(#{index})\n" }
+    driver = highlighter(lines, lexer: Rouge::Lexers::C.new, strategy: :auto)
+    check = lambda do |line|
+      assert_equal names(highlighter(lines, lexer: Rouge::Lexers::C.new, strategy: :full).tokens_in(line..line)), names([driver.tokens_for(line)])
+    end
+    check.call(300)
+
+    lines[250] = "end */ int c;\n"
+    driver.edit(from_line: 250, removed: 1, inserted: 1)
+    [100, 0, 249, 250, 300].each(&check)
+    lines[250] = "end int c;\n"
+    driver.edit(from_line: 250, removed: 1, inserted: 1)
+    [300, 0, 100, 250].each(&check)
+    lines[200] = "int c;\n"
+    driver.edit(from_line: 200, removed: 1, inserted: 1)
+    [0, 200, 300].each(&check)
+    assert_equal :incremental, driver.strategy
+    assert_operator driver.last_scanned_lines, :<, 100
+  end
+
+  def test_a_line_that_takes_too_long_to_reach_is_read_from_its_surroundings
+    slow = Class.new(Rouge::RegexLexer) do
+      tag "antares_slow_start"
+      state(:root) { rule(/slow\n/) { sleep 0.01; token Rouge::Token::Tokens::Comment }; rule(/.+\n?/, Rouge::Token::Tokens::Keyword) }
+    end
+    lines = Array.new(300) { |index| index < 100 ? "slow\n" : "fast\n" }
+    driver = highlighter(lines, lexer: slow.new, strategy: :incremental, window_context: 20, max_seconds: 0.2)
+
+    assert_equal [["Keyword", "fast\n"]], names(driver.tokens_in(250..250)).first
+    assert_equal :window, driver.strategy
+  end
+
   def test_insert_delete_at_checkpoints_and_partial_lazy_frontier
     lines = Array.new(24) { |index| "puts #{index}\n" }
     driver = highlighter(lines, strategy: :incremental, checkpoint_interval: 4)

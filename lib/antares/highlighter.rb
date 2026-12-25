@@ -45,7 +45,7 @@ module Antares
 
     def tokens_for(index)
       validate_index(index)
-      advance(until_line: index) unless @tokens[index] && index < frontier
+      advance(until_line: index) unless @tokens[index] && index < frontier && !@recheck
       @tokens[index] || plain(index)
     end
 
@@ -87,20 +87,16 @@ module Antares
       if strategy == :incremental
         @tokens.slice!(frontier..) if @old_fingerprints
         start = @checkpoints.keys.select { |line| line <= restart_from && line <= frontier }.max || 0
-        restart = @checkpoints.fetch(start)
+        checkpoint = @checkpoints.fetch(start)
         @tokens[from_line, removed] = Array.new(inserted)
         @fingerprints[from_line, removed] = Array.new(inserted)
+        @probes[from_line, removed] = Array.new(inserted)
         shift_checkpoints(from_line, removed, inserted)
         @old_fingerprints = @fingerprints
         @old_checkpoints = @checkpoints.dup
-        @fingerprints = @old_fingerprints[0..start]
-        @checkpoints.delete_if { |line, _| line > start }
-        @checkpoints[start] = restart
-        # A deletion at the restart line shifts the old suffix's state onto it.
-        @fingerprints[start] = restart.fingerprint
-        @frontier = start
+        restart(start, checkpoint)
         @dirty_until = from_line + inserted
-        @lexer = @checkpoints.fetch(start).restore
+        @recheck = true
       else
         @tokens.clear
         @frontier = 0
@@ -118,7 +114,7 @@ module Antares
       return self if @count.zero?
       validate_index(until_line)
       @last_scanned_lines = 0
-      return self if until_line < frontier && @tokens[until_line] &&
+      return self if until_line < frontier && @tokens[until_line] && !@recheck &&
         (from_line.nil? || (from_line..until_line).all? { |line| @tokens[line] })
       fallback!(:window, "document exceeds #{@max_lines} lines") if @count > @max_lines && strategy != :window
       # advance_window sets its own deadline. Two nested deadlines that expire
@@ -135,7 +131,11 @@ module Antares
       advance_window(from_line || until_line, until_line)
       self
     rescue Timeout::Error
+      long = strategy == :incremental
       fallback!(:window, "lexing exceeded #{@max_seconds} seconds")
+      # The way to a line far down a long document can take too long when the lines around it do not.
+      return advance_window(from_line || until_line, until_line).then { self } if long
+
       ((from_line || until_line)..until_line).each { |index| @tokens[index] = plain(index) }
       @frontier = until_line + 1
       self
@@ -151,7 +151,36 @@ module Antares
         raise UnsupportedLexerError, "#{@lexer.class.tag} has a custom stream driver" unless LexerDriver.supported?(@lexer)
         @checkpoints[0] = LexerStateSnapshot.new(@lexer, max_bytes: @max_checkpoint_bytes)
         @tokens = []
+        @probes = []
       end
+    end
+
+    def restart(line, checkpoint)
+      @fingerprints = @old_fingerprints[0..line]
+      @checkpoints.delete_if { |position, _| position > line }
+      @checkpoints[line] = checkpoint
+      # A deletion at the restart line shifts the old suffix's state onto it.
+      @fingerprints[line] = checkpoint.fingerprint
+      @frontier = line
+      @lexer = checkpoint.restore
+    end
+
+    # An edit can complete a match that began far above it, as the end of a block comment
+    # does, or break one. Such attempts are repeated, and the first one with another
+    # result is where lexing starts again.
+    def recheck
+      @recheck = false
+      scanner = StringScanner.new(@source, fixed_anchor: true)
+      changed = (0...frontier).find do |line|
+        @probes[line]&.any? do |column, regexp, size|
+          scanner.pos = @offsets[line] + column
+          scanner.match?(regexp) != size
+        end
+      end
+      return unless changed
+
+      start = @checkpoints.keys.select { |line| line <= changed }.max
+      restart(start, @checkpoints.fetch(start))
     end
 
     def fresh_lexer
@@ -242,8 +271,12 @@ module Antares
 
     def advance_incremental(until_line)
       build_source
-      @driver ||= LexerDriver.new(@lexer, @source, @offsets, start_line: frontier, filter: @filter) do |line, tokens|
+      recheck if @recheck
+      return if until_line < frontier && @tokens[until_line]
+
+      @driver ||= LexerDriver.new(@lexer, @source, @offsets, start_line: frontier, filter: @filter, probes: true) do |line, tokens, probes|
         @tokens[line] = tokens
+        @probes[line] = probes
       end
       before = @driver.scanned_lines
       checkpoint = @checkpoints.keys.select { |line| line <= frontier }.max
@@ -358,6 +391,7 @@ module Antares
       @checkpoints.clear
       @fingerprints.clear
       @old_fingerprints = @old_checkpoints = nil
+      @recheck = false
       @frontier = 0
     end
 
