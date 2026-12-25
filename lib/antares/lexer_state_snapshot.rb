@@ -8,11 +8,13 @@ module Antares
   # also retain a whole source String and an output callback in every checkpoint.
   class LexerStateSnapshot
     VOLATILE = %i[@current_stream @output_stream @states @null_steps].freeze
-    attr_reader :fingerprint, :bytesize
+    attr_reader :fingerprint, :bytesize, :prefix
 
-    def initialize(lexer, max_bytes: 256 * 1024)
+    # The prefix holds the tokens of the line up to the place where the lexer had this state.
+    def initialize(lexer, max_bytes: 256 * 1024, prefix: [])
       @value = self.class.copy(lexer)
-      normalized = Marshal.dump(self.class.normalize(@value))
+      @prefix = prefix.map { |type, text| [type, text.dup.freeze].freeze }.freeze
+      normalized = Marshal.dump(self.class.normalize([@value, @prefix]))
       raise ResourceLimitError, "lexer checkpoint exceeds #{max_bytes} bytes" if normalized.bytesize > max_bytes
       @bytesize = normalized.bytesize
       @fingerprint = Digest::SHA256.digest(normalized).freeze
@@ -21,9 +23,37 @@ module Antares
 
     def restore = self.class.copy(@value)
 
-    def self.fingerprint(value)
-      Digest::SHA256.digest(Marshal.dump(normalize(value)))
+    def self.fingerprint(value, prefix = [])
+      Digest::SHA256.digest(Marshal.dump(normalize([value, prefix])))
     end
+
+    # The same few states come back all the time, so the memo keeps their fingerprints.
+    # Objects can change without becoming another key, so a state with one is not kept.
+    def self.recall(lexer, prefix, memo)
+      key = [prefix]
+      lexer.instance_variables.each do |name|
+        next if VOLATILE.include?(name)
+
+        value = lexer.instance_variable_get(name)
+        return fingerprint(lexer, prefix) unless plain?(value)
+
+        key << name << value
+      end
+      memo[key] || begin
+        memo.clear if memo.length >= 256
+        memo[copy(key)] = fingerprint(lexer, prefix)
+      end
+    end
+
+    def self.plain?(value)
+      case value
+      when Array then value.all? { |item| plain?(item) }
+      when Hash then value.all? { |key, item| plain?(key) && plain?(item) }
+      when String then true
+      else immutable?(value)
+      end
+    end
+    private_class_method :plain?
 
     def self.variables(value)
       names = value.instance_variables.sort

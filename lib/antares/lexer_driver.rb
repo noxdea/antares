@@ -14,7 +14,8 @@ module Antares
 
     # With probes: true, the block also gets the attempts that began in the line and could read far below it:
     # [column, expression, matched bytes or nil].
-    def initialize(lexer, source, offsets, start_line: 0, filter: RuleFilter.new, probes: false, &emit)
+    # The prefix holds the tokens of the start line that come before the place to start from.
+    def initialize(lexer, source, offsets, start_line: 0, prefix: [], filter: RuleFilter.new, probes: false, &emit)
       raise UnsupportedLexerError, "#{lexer.class.tag} has a custom stream driver" unless self.class.supported?(lexer)
       @lexer = lexer
       @source = source
@@ -23,11 +24,12 @@ module Antares
       @line = start_line
       @scanned_lines = 0
       @emit = emit
-      @tokens = []
+      @tokens = prefix.map { |type, text| [type, text.dup] }
+      @entered = start_line
       @record = probes
       @probes = nil
       @scanner = StringScanner.new(source, fixed_anchor: true)
-      @scanner.pos = offsets.fetch(start_line)
+      @scanner.pos = offsets.fetch(start_line) + prefix.sum { |_, text| text.bytesize }
       lexer.instance_variable_set(:@current_stream, scanner)
       lexer.instance_variable_set(:@output_stream, method(:token).to_proc)
       lexer.instance_variable_set(:@states, lexer.class.states)
@@ -36,6 +38,8 @@ module Antares
 
     # Checkpoint only after an entire Rouge rule callback, never inside a yield:
     # callbacks frequently emit a token before updating their persistent state.
+    # One rule often takes a line break and the indentation after it, so the first
+    # place in a line can be past its beginning. The block gets the tokens before it.
     def advance(until_line:)
       until scanner.eos? || line > until_line
         before = scanner.pos
@@ -48,14 +52,15 @@ module Antares
         end
         success = lexer.step(state, scanner)
         token(Rouge::Token::Tokens::Error, scanner.getch) unless success
-        if scanner.pos > before && @tokens.empty? && scanner.pos == @offsets[line]
-          return if block_given? && yield(line, lexer)
-        end
+        next if line == @entered
+
+        @entered = line
+        return if block_given? && !scanner.eos? && yield(line, lexer, @tokens)
       end
       if scanner.eos?
         finish_line unless @tokens.empty?
         finish_line while line < @offsets.length - 1
-        yield(line, lexer) if block_given?
+        yield(line, lexer, @tokens) if block_given?
       end
       self
     end

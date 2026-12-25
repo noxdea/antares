@@ -152,6 +152,8 @@ module Antares
         @checkpoints[0] = LexerStateSnapshot.new(@lexer, max_bytes: @max_checkpoint_bytes)
         @tokens = []
         @probes = []
+        @prefix = []
+        @memo = {}
       end
     end
 
@@ -163,6 +165,7 @@ module Antares
       @fingerprints[line] = checkpoint.fingerprint
       @frontier = line
       @lexer = checkpoint.restore
+      @prefix = checkpoint.prefix
     end
 
     # An edit can complete a match that began far above it, as the end of a block comment
@@ -261,7 +264,7 @@ module Antares
       total = bytes + old_source.bytesize - suffix_bytes
       raise ResourceLimitError, "document exceeds #{@max_bytes} bytes" if total > @max_bytes
 
-      source = String.new(capacity: total)
+      source = String.new(capacity: total, encoding: Encoding::UTF_8)
       source << old_source.byteslice(0, prefix_bytes) << middle.join << old_source.byteslice(suffix_bytes..)
       delta = bytes - suffix_bytes
       suffix_offsets = old_offsets[old_suffix + 1..old_count]
@@ -274,14 +277,14 @@ module Antares
       recheck if @recheck
       return if until_line < frontier && @tokens[until_line]
 
-      @driver ||= LexerDriver.new(@lexer, @source, @offsets, start_line: frontier, filter: @filter, probes: true) do |line, tokens, probes|
+      @driver ||= LexerDriver.new(@lexer, @source, @offsets, start_line: frontier, prefix: @prefix, filter: @filter, probes: true) do |line, tokens, probes|
         @tokens[line] = tokens
         @probes[line] = probes
       end
       before = @driver.scanned_lines
       checkpoint = @checkpoints.keys.select { |line| line <= frontier }.max
-      @driver.advance(until_line: until_line) do |line, lexer|
-        fingerprint = LexerStateSnapshot.fingerprint(lexer)
+      @driver.advance(until_line: until_line) do |line, lexer, prefix|
+        fingerprint = LexerStateSnapshot.recall(lexer, prefix, @memo)
         previous = @old_fingerprints&.[](line)
         @fingerprints[line] = fingerprint
         @frontier = line
@@ -295,7 +298,7 @@ module Antares
           frontier > until_line
         else
           if line - checkpoint >= @checkpoint_interval || line == @count || @checkpoints.key?(line)
-            @checkpoints[line] = LexerStateSnapshot.new(lexer, max_bytes: @max_checkpoint_bytes)
+            @checkpoints[line] = LexerStateSnapshot.new(lexer, max_bytes: @max_checkpoint_bytes, prefix: prefix)
             checkpoint = line
           end
           false

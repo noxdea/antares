@@ -46,10 +46,11 @@ module Antares
   class LexerStateSnapshot
     attr_reader fingerprint: String
     attr_reader bytesize: Integer
-    def initialize: (untyped lexer, ?max_bytes: Integer) -> void
+    attr_reader prefix: row
+    def initialize: (untyped lexer, ?max_bytes: Integer, ?prefix: row) -> void
     def restore: () -> untyped
     def self.copy: (untyped value, ?Hash[Integer, untyped] memo) -> untyped
-    def self.fingerprint: (untyped value) -> String
+    def self.fingerprint: (untyped value, ?row prefix) -> String
   end
 
   class Highlighter

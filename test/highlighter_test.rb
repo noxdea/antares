@@ -93,6 +93,19 @@ class HighlighterTest < Minitest::Test
     assert_equal ["Name.Attribute", " one\n"], names([driver.tokens_for(0)]).first.last
   end
 
+  # Many lexers take a line break and the indentation after it as one token.
+  def test_an_edit_inside_indented_code_scans_few_lines
+    lines = ["module A\n"] + Array.new(500) { |index| "  call(#{index}) # note\n" } + ["end\n"]
+    driver = highlighter(lines, strategy: :incremental)
+    driver.tokens_in(0...lines.length)
+    lines[300] = "  call(:other) \n"
+    driver.edit(from_line: 300, removed: 1, inserted: 1)
+
+    assert_equal names(highlighter(lines, strategy: :full).tokens_in(0...lines.length)), names(driver.tokens_in(0...lines.length))
+    assert_operator driver.last_scanned_lines, :<=, 66
+    assert(driver.tokens_for(300).all? { |_, text| text.encoding == Encoding::UTF_8 })
+  end
+
   def test_text_far_below_can_change_the_lines_above
     lines = ["int a; /* open\n"] + Array.new(300) { |index| "int b#{index}; // call(#{index})\n" }
     driver = highlighter(lines, lexer: Rouge::Lexers::C.new, strategy: :auto)
@@ -116,7 +129,6 @@ class HighlighterTest < Minitest::Test
 
   def test_a_line_that_takes_too_long_to_reach_is_read_from_its_surroundings
     slow = Class.new(Rouge::RegexLexer) do
-      tag "antares_slow_start"
       state(:root) { rule(/slow\n/) { sleep 0.01; token Rouge::Token::Tokens::Comment }; rule(/.+\n?/, Rouge::Token::Tokens::Keyword) }
     end
     lines = Array.new(300) { |index| index < 100 ? "slow\n" : "fast\n" }
