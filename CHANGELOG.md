@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## 0.3.2 — 2026-12-28
 
 - Load published tmLanguage grammars as VS Code does, with the same token types: `while` rules, repositories at any level,
   injections, matched text in scope names, and Oniguruma expressions that Ruby rejects or reads differently. Unknown keys
