@@ -14,3 +14,4 @@ migration steps should also remain with the documents that define them.
 - [ADR 003: Select language structure providers by lexer tag](003-language-structure-providers.md)
 - [ADR 004: Interpret a bounded tmLanguage subset](004-tmlanguage-loader.md)
 - [ADR 005: Match tmLanguage rules line by line](005-tmlanguage-line-matching.md)
+- [ADR 006: Interpret published grammars as VS Code does](006-published-grammars.md)

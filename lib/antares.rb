@@ -25,5 +25,5 @@ require_relative "antares/structure"
 require_relative "antares/grammar"
 
 module Antares
-  private_constant :TMLanguageLexer, :TMLanguagePlist
+  private_constant :TMLanguageLexer, :TMLanguagePlist, :TMLanguageRegexp, :TMLanguageSelector
 end

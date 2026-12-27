@@ -1,6 +1,6 @@
 # ADR 005: Match tmLanguage rules line by line
 
-- Status: Accepted
+- Status: Accepted; expressions that Ruby rejects are covered by [ADR 006](006-published-grammars.md)
 - Date: 2026-12-23
 
 ## Context

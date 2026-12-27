@@ -2,6 +2,8 @@
 
 require "json"
 require_relative "tm_language_plist"
+require_relative "tm_language_regexp"
+require_relative "tm_language_selector"
 require_relative "tm_language_lexer"
 
 module Antares
@@ -9,14 +11,8 @@ module Antares
     MAX_BYTES = 2 * 1024 * 1024
     MAX_DEPTH = 64
     MAX_RULES = 10_000
-    MAX_REGEX_BYTES = 16_384
-    TOP_KEYS = %w[$schema name scopeName fileTypes firstLineMatch foldingStartMarker
-      foldingStopMarker patterns repository uuid version comment
-      information_for_contributors hideFromUser].freeze
-    RULE_KEYS = %w[include match captures name begin end beginCaptures endCaptures
-      contentName patterns applyEndPatternLast comment].freeze
-    UNSUPPORTED_RULE_KEYS = %w[while whileCaptures repository disabled].freeze
-
+    MAX_REGEX_BYTES = 65_536
+    BACK_REFERENCE = /\\(\d+)/
     # TextMate matches one line at a time: \A holds only on the document's first
     # line, and \G only where the latest begin match ended. Where an anchor does
     # not hold, it is compiled to a noncharacter that never matches.
@@ -24,34 +20,80 @@ module Antares
       attr_reader :positional
 
       def initialize(source)
-        @source = source
-        escapes = source.scan(/\\./m)
+        translated = TMLanguageRegexp.new(source)
+        @source = translated.regexp.source
+        @behind = translated.behind
+        @negative = translated.negative
+        escapes = @source.scan(/\\./m)
         @first_line_only = escapes.include?("\\A")
         @positional = escapes.include?("\\G")
-        @regexps = [Regexp.new(source)]
+        @regexps = [translated.regexp]
       end
 
       def match(line, position, first_line, anchored)
-        variant = (@first_line_only && !first_line ? 1 : 0) | (@positional && !anchored ? 2 : 0)
-        (@regexps[variant] ||= without_anchors(variant)).match(line, position)
+        while position <= line.length
+          variant = (@first_line_only && !first_line ? 1 : 0) | (@positional && !anchored ? 2 : 0)
+          matching = (@regexps[variant] ||= without_anchors(variant)).match(line, position)
+          return matching unless @behind && matching
+          return matching if @behind.match?(line[0...matching.begin(0)]) != @negative
+
+          position = matching.begin(0) + 1
+          anchored = false
+        end
       end
 
       private
 
       def without_anchors(variant)
         inactive = [("\\A" if variant.anybits?(1)), ("\\G" if variant.anybits?(2))]
-        Regexp.new(@source.gsub(/\\./m) { |escape| inactive.include?(escape) ? "\\uFFFF" : escape })
+        TMLanguageRegexp.compile(@source.gsub(/\\./m) { |escape| inactive.include?(escape) ? "\\uFFFF" : escape })
       end
     end
 
-    Capture = Struct.new(:token, :patterns, keyword_init: true)
-    MatchRule = Struct.new(:regexp, :token, :captures, keyword_init: true)
-    BeginRule = Struct.new(:regexp, :end_source, :ending, :dynamic_end, :token,
-      :content_token, :begin_captures, :end_captures, :patterns, :apply_end_last,
+    Capture = Struct.new(:scope, :token, :content_scope, :content_token, :patterns, keyword_init: true)
+    MatchRule = Struct.new(:regexp, :scope, :token, :captures, keyword_init: true)
+    # The end expression of a rule with line_condition is a "while" expression:
+    # each following line must match it for the rule to stay open.
+    BeginRule = Struct.new(:regexp, :end_source, :ending, :dynamic_end, :line_condition, :scope, :token,
+      :content_scope, :content_token, :begin_captures, :end_captures, :patterns, :apply_end_last,
       keyword_init: true)
-    IncludeRule = Struct.new(:target, keyword_init: true)
+    IncludeRule = Struct.new(:scope_name, :name, :definition, :repository, keyword_init: true)
     GroupRule = Struct.new(:patterns, keyword_init: true)
-    Definition = Struct.new(:scope_name, :tag, :patterns, :repository, keyword_init: true)
+    Injection = Struct.new(:priority, :matcher, :patterns, keyword_init: true)
+    Definition = Struct.new(:scope_name, :tag, :patterns, :repository, :injections, :selector, :library, keyword_init: true)
+
+    # The rules visible to an include. A nested repository hides outer names.
+    class Repository
+      attr_reader :rules
+
+      def initialize(parent = nil)
+        @parent = parent
+        @rules = {}
+      end
+
+      def [](name) = @rules[name] || @parent&.[](name)
+    end
+
+    # The grammars that a grammar can include by scope name, read when needed.
+    class Library
+      def initialize(sources)
+        @sources = sources
+        @definitions = {}
+      end
+
+      def include?(scope_name)
+        @definitions.key?(scope_name) ? !@definitions[scope_name].nil? : !@sources.nil? && !@sources[scope_name].nil?
+      end
+
+      def add(definition) = @definitions[definition.scope_name] = definition
+
+      def [](scope_name)
+        @definitions.fetch(scope_name) do
+          path = @sources && @sources[scope_name]
+          @definitions[scope_name] = path && Grammar.__send__(:load_definition, path, self)
+        end
+      end
+    end
 
     class UniqueHash < Hash
       def []=(key, value)
@@ -64,7 +106,25 @@ module Antares
 
     module_function
 
-    def load_tmlanguage(path)
+    # grammars is a Hash or a Proc that gives the path of a further grammar for
+    # its scope name, or nil.
+    def load_tmlanguage(path, grammars: nil, injections: [])
+      raise ArgumentError, "grammars must be a Hash or a Proc" unless grammars.nil? || grammars.is_a?(Hash) || grammars.is_a?(Proc)
+
+      library = Library.new(grammars)
+      definition = load_definition(path, library)
+      library.add(definition)
+      injected = injections.flat_map do |injection|
+        source = load_definition(injection, library)
+        raise GrammarError, "#{source.scope_name} has no injectionSelector" unless source.selector
+
+        injections_for(source.selector, source.patterns)
+      end
+      definition.injections = (definition.injections + injected).sort_by.with_index { |item, index| [item.priority, index] }.freeze
+      TMLanguageLexer.build(definition)
+    end
+
+    def load_definition(path, library)
       raise ArgumentError, "path must be a String" unless path.is_a?(String) && !path.include?("\0")
 
       source = File.open(path, "rb") do |file|
@@ -77,11 +137,15 @@ module Antares
       source = source.delete_prefix("\xEF\xBB\xBF".b).force_encoding(Encoding::UTF_8)
       raise GrammarError, "tmLanguage must be valid UTF-8" unless source.valid_encoding?
 
-      value = parse(source)
-      definition = Compiler.new.compile(value)
-      TMLanguageLexer.build(definition)
+      Compiler.new(library).compile(parse(source))
     rescue SystemCallError => error
       raise GrammarError, "cannot read tmLanguage: #{error.message}"
+    end
+
+    def injections_for(selector, patterns)
+      TMLanguageSelector.parse(selector).map do |priority, matcher|
+        Injection.new(priority: priority, matcher: matcher, patterns: patterns).freeze
+      end
     end
 
     def parse(source)
@@ -134,172 +198,136 @@ module Antares
       end
     end
 
+    # Reads the keys that TextMate and VS Code act on and ignores all others.
     class Compiler
-      def initialize
+      def initialize(library)
+        @library = library
         @rule_count = 0
       end
 
       def compile(value)
         object(value, "tmLanguage root")
-        unknown = value.keys - TOP_KEYS
-        raise GrammarError, "unsupported tmLanguage key #{unknown.first.inspect}" unless unknown.empty?
-
-        scope = @scope = string(value["scopeName"], "scopeName")
-        patterns = compile_patterns(value.fetch("patterns", []), 0)
-        source_repository = value.fetch("repository", {})
-        object(source_repository, "repository")
-        repository = source_repository.to_h do |name, rule|
-          raise GrammarError, "invalid repository name" unless name.is_a?(String) && !name.empty?
-
-          [name.freeze, compile_rule(rule, 1)]
-        end.freeze
-        validate_includes(patterns, repository)
-        repository.each_value { |rule| validate_includes([rule], repository) }
+        scope = string(value["scopeName"], "scopeName")
         tag = scope.split(".").last.to_s.gsub(/[^a-zA-Z0-9_+.-]/, "_")
         raise GrammarError, "scopeName does not contain a usable lexer tag" if tag.empty?
 
-        Definition.new(scope_name: scope.freeze, tag: tag.downcase.freeze,
-          patterns: patterns, repository: repository).freeze
+        @definition = Definition.new(scope_name: scope.freeze, tag: tag.downcase.freeze, library: @library)
+        # Some grammars list their selectors.
+        @definition.selector = Array(value["injectionSelector"]).join(", ") unless value["injectionSelector"].to_s.empty?
+        repository = @definition.repository = compile_repository(value["repository"], nil, 0) || Repository.new
+        @definition.patterns = compile_patterns(value.fetch("patterns", []), repository, 0)
+        injections = object(value.fetch("injections", {}), "injections")
+        @definition.injections = injections.flat_map do |selector, rule|
+          Grammar.__send__(:injections_for, selector, [compile_rule(rule, repository, 1)].freeze)
+        end
+        @definition
       end
 
       private
 
-      def compile_patterns(value, depth)
+      def compile_repository(value, parent, depth)
+        return parent if value.nil?
+
+        object(value, "repository")
+        Repository.new(parent).tap do |repository|
+          value.each do |name, rule|
+            rule = {"patterns" => rule} if rule.is_a?(Array)
+            repository.rules[name.freeze] = compile_rule(rule, repository, depth + 1)
+          end
+        end
+      end
+
+      def compile_patterns(value, repository, depth)
         raise GrammarError, "patterns must be an Array" unless value.is_a?(Array)
         raise ResourceLimitError, "tmLanguage nesting exceeds #{MAX_DEPTH}" if depth >= MAX_DEPTH
 
-        value.map { |rule| compile_rule(rule, depth + 1) }.freeze
+        value.map { |rule| compile_rule(rule, repository, depth + 1) }.freeze
       end
 
-      def compile_rule(value, depth)
+      def compile_rule(value, repository, depth)
         object(value, "grammar rule")
-        unsupported = value.keys & UNSUPPORTED_RULE_KEYS
-        raise GrammarError, "unsupported grammar rule key #{unsupported.first.inspect}" unless unsupported.empty?
-        unknown = value.keys - RULE_KEYS
-        raise GrammarError, "unsupported grammar rule key #{unknown.first.inspect}" unless unknown.empty?
+        raise ResourceLimitError, "tmLanguage nesting exceeds #{MAX_DEPTH}" if depth > MAX_DEPTH
         @rule_count += 1
         raise ResourceLimitError, "tmLanguage exceeds #{MAX_RULES} rules" if @rule_count > MAX_RULES
+        return compile_match(value, repository, depth) unless [nil, ""].include?(value["match"])
 
-        kinds = %w[include match begin].select { |key| value.key?(key) }
-        raise GrammarError, "grammar rule has incompatible operations" if kinds.length > 1
+        repository = compile_repository(value["repository"], repository, depth)
+        return compile_begin(value, repository, depth) if value.key?("begin")
+        return compile_include(value, repository) if value.key?("include") && !value.key?("patterns")
 
-        case kinds.first
-        when "include" then compile_include(value)
-        when "match" then compile_match(value, depth)
-        when "begin" then compile_begin(value, depth)
-        else
-          raise GrammarError, "grammar rule must have one operation" unless value.key?("patterns")
-
-          compile_group(value, depth)
-        end
+        GroupRule.new(patterns: compile_patterns(value.fetch("patterns", []), repository, depth)).freeze
       end
 
-      def compile_include(value)
+      def compile_include(value, repository)
         target = string(value["include"], "include")
-        target = "$self" if target == @scope
-        valid = %w[$self $base].include?(target) || target.match?(/\A#[^#\s]+\z/)
-        raise GrammarError, "external grammar include #{target.inspect} is unsupported" unless valid
-        raise GrammarError, "include rule has incompatible fields" unless (value.keys - %w[include comment]).empty?
-
-        IncludeRule.new(target: target.freeze).freeze
+        scope_name, name = target.split("#", 2)
+        IncludeRule.new(scope_name: scope_name.to_s.freeze, name: name.freeze,
+          definition: @definition, repository: repository).freeze
       end
 
-      def compile_match(value, depth)
-        allowed = %w[match captures name patterns comment]
-        raise GrammarError, "match rule has incompatible fields" unless (value.keys - allowed).empty?
-
-        MatchRule.new(regexp: compile_regexp(value["match"]), token: optional_token(value["name"]),
-          captures: compile_captures(value["captures"], depth)).freeze
+      def compile_match(value, repository, depth)
+        MatchRule.new(regexp: compile_regexp(value["match"], "match"), scope: value["name"],
+          token: optional_token(value["name"]),
+          captures: compile_captures(value["captures"], repository, depth)).freeze
       end
 
-      def compile_begin(value, depth)
-        raise GrammarError, "begin rule requires end" unless value.key?("end")
+      def compile_begin(value, repository, depth)
+        regexp = compile_regexp(value["begin"], "begin")
+        field = [nil, ""].include?(value["while"]) ? "end" : "while"
+        # A rule without an end closes at once.
+        ending = value[field] || ""
+        raise GrammarError, "#{field} must be a String" unless ending.is_a?(String)
 
-        regexp = compile_regexp(value["begin"])
-        ending = string(value["end"], "end")
-        compiled_ending = validate_regexp(dynamic_source(ending), "end")
+        dynamic = ending.match?(BACK_REFERENCE)
         shared = value["captures"]
-        BeginRule.new(regexp: regexp, end_source: ending.freeze, ending: compiled_ending,
-          dynamic_end: ending.match?(/(?<!\\)\\[1-9]/), token: optional_token(value["name"]),
-          content_token: optional_token(value["contentName"]),
-          begin_captures: compile_captures(value["beginCaptures"] || shared, depth),
-          end_captures: compile_captures(value["endCaptures"] || shared, depth),
-          patterns: compile_patterns(value.fetch("patterns", []), depth),
+        BeginRule.new(regexp: regexp, end_source: ending.freeze,
+          ending: compile_regexp(dynamic ? ending.gsub(BACK_REFERENCE, "x") : ending, field),
+          dynamic_end: dynamic, line_condition: field == "while",
+          scope: value["name"], token: optional_token(value["name"]),
+          content_scope: value["contentName"], content_token: optional_token(value["contentName"]),
+          begin_captures: compile_captures(value["beginCaptures"] || shared, repository, depth),
+          end_captures: compile_captures(value["#{field}Captures"] || shared, repository, depth),
+          patterns: compile_patterns(value.fetch("patterns", []), repository, depth),
           apply_end_last: boolean(value.fetch("applyEndPatternLast", false), "applyEndPatternLast")).freeze
       end
 
-      def compile_group(value, depth)
-        raise GrammarError, "pattern group has incompatible fields" unless (value.keys - %w[patterns name comment]).empty?
-
-        GroupRule.new(patterns: compile_patterns(value["patterns"], depth)).freeze
-      end
-
-      def compile_captures(value, depth)
+      def compile_captures(value, repository, depth)
         return {}.freeze if value.nil?
+        value = value.each_with_index.to_h { |capture, index| [index.to_s, capture] } if value.is_a?(Array)
         object(value, "captures")
 
-        value.to_h do |index, capture|
-          raise GrammarError, "capture keys must be decimal indexes" unless index.is_a?(String) && index.match?(/\A\d{1,3}\z/)
-          object(capture, "capture")
-          unknown = capture.keys - %w[name patterns comment]
-          raise GrammarError, "unsupported capture key #{unknown.first.inspect}" unless unknown.empty?
+        captures = value.filter_map do |index, capture|
+          next unless index.match?(/\A\d{1,3}\z/) && capture.is_a?(Hash)
 
-          patterns = compile_patterns(capture["patterns"], depth) if capture.key?("patterns")
-          [Integer(index, 10), Capture.new(token: optional_token(capture["name"]), patterns: patterns).freeze]
-        end.freeze
+          scoped = compile_repository(capture["repository"], repository, depth)
+          patterns = compile_patterns(capture["patterns"], scoped, depth) if capture.key?("patterns")
+          [Integer(index, 10), Capture.new(scope: capture["name"], token: optional_token(capture["name"]),
+            content_scope: capture["contentName"], content_token: optional_token(capture["contentName"]),
+            patterns: patterns).freeze]
+        end
+        captures.sort_by(&:first).to_h.freeze
       end
 
-      def compile_regexp(value)
-        source = string(value, "match")
-        validate_regexp(source, "match")
-      end
+      def compile_regexp(value, field)
+        raise GrammarError, "#{field} must be a String" unless value.is_a?(String)
+        raise ResourceLimitError, "#{field} regex exceeds #{MAX_REGEX_BYTES} bytes" if value.bytesize > MAX_REGEX_BYTES
 
-      def validate_regexp(source, field)
-        raise ResourceLimitError, "#{field} regex exceeds #{MAX_REGEX_BYTES} bytes" if source.bytesize > MAX_REGEX_BYTES
-
-        Pattern.new(source)
+        Pattern.new(value)
       rescue RegexpError => error
-        raise GrammarError, "invalid #{field} regex: #{error.message.byteslice(0, 256)}"
-      end
-
-      def dynamic_source(source)
-        source.gsub(/(?<!\\)\\[1-9]/, "x")
-      end
-
-      def validate_includes(patterns, repository, seen = {})
-        patterns.each do |rule|
-          if rule.is_a?(IncludeRule) && rule.target.start_with?("#")
-            name = rule.target.delete_prefix("#")
-            raise GrammarError, "unknown repository include #{rule.target.inspect}" unless repository.key?(name)
-          elsif rule.is_a?(BeginRule) || rule.is_a?(GroupRule)
-            next if seen[rule.object_id]
-
-            seen[rule.object_id] = true
-            validate_includes(rule.patterns, repository, seen)
-          end
-          capture_patterns(rule).each { |nested| validate_includes(nested, repository, seen) }
-        end
-      end
-
-      def capture_patterns(rule)
-        captures = case rule
-        when MatchRule then rule.captures.values
-        when BeginRule then rule.begin_captures.values + rule.end_captures.values
-        else []
-        end
-        captures.filter_map(&:patterns)
+        raise GrammarError, "invalid #{field} regex: #{error.message.byteslice(0, 256).scrub("")}"
       end
 
       def optional_token(value)
-        value.nil? ? nil : scope_token(string(value, "scope name"))
-      end
+        return if value.nil?
+        raise GrammarError, "scope name must be a String" unless value.is_a?(String)
 
-      def scope_token(value)
-        Grammar.__send__(:token_for_scope, value)
+        value.include?("$") ? :matched : Grammar.__send__(:token_for_scope, value)
       end
 
       def object(value, name)
         raise GrammarError, "#{name} must be an object" unless value.is_a?(Hash) && value.keys.all? { |key| key.is_a?(String) }
+
+        value
       end
 
       def string(value, name)
@@ -315,6 +343,6 @@ module Antares
       end
     end
     private_constant :Compiler
-    private_class_method :parse, :token_for_scope, :token_for_name
+    private_class_method :load_definition, :injections_for, :parse, :token_for_scope, :token_for_name
   end
 end

@@ -1,6 +1,6 @@
 # ADR 004: Interpret a bounded tmLanguage subset
 
-- Status: Accepted
+- Status: Accepted; the supported model is extended by [ADR 006](006-published-grammars.md)
 - Date: 2026-09-15
 
 ## Context

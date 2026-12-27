@@ -83,11 +83,12 @@ class GrammarTest < Minitest::Test
 
   def test_rejects_unsupported_or_malformed_grammar_constructs
     invalid = [
-      {"scopeName" => "source.bad", "patterns" => [{"include" => "source.other"}]},
-      {"scopeName" => "source.bad", "patterns" => [{"begin" => "x", "while" => "y"}]},
+      {"patterns" => []},
+      {"scopeName" => "source.bad", "patterns" => {}},
+      {"scopeName" => "source.bad", "patterns" => ["x"]},
       {"scopeName" => "source.bad", "patterns" => [{"match" => "["}]},
-      {"scopeName" => "source.bad", "patterns" => [{"match" => "x", "captures" => {"1" => {"patterns" => [{"include" => "#missing"}]}}}]},
-      {"scopeName" => "source.bad", "patterns" => [{"include" => "#missing"}]}
+      {"scopeName" => "source.bad", "patterns" => [{"match" => "x", "name" => 1}]},
+      {"scopeName" => "source.bad", "patterns" => [{"begin" => "x", "end" => "("}]}
     ]
     invalid.each do |grammar|
       with_grammar(JSON.generate(grammar)) do |path|
@@ -197,19 +198,13 @@ class GrammarTest < Minitest::Test
       assert_raises(Antares::ResourceLimitError) { lexer.lex("x" * 300).to_a }
     end
 
-    zero_width = {"scopeName" => "source.zero", "patterns" => [{"match" => "(?=x)", "name" => "keyword"}]}
-    with_grammar(JSON.generate(zero_width)) do |path|
-      lexer = Antares::Grammar.load_tmlanguage(path)
-      assert_raises(Antares::GrammarError) { lexer.lex("x").to_a }
-    end
-
-    missing_end_capture = {"scopeName" => "source.capture", "patterns" => [
-      {"begin" => "x", "end" => "\\1"}
-    ]}
-    with_grammar(JSON.generate(missing_end_capture)) do |path|
-      lexer = Antares::Grammar.load_tmlanguage(path)
-      assert_raises(Antares::GrammarError) { lexer.lex("x").to_a }
-    end
+    # As in TextMate, a rule that makes no progress ends the work on its line.
+    assert_equal [["Text", "xy\n"], ["Keyword", "y"]], lex([
+      {"match" => "(?=x)", "name" => "string"}, {"match" => "y", "name" => "keyword"}
+    ], "xy\ny")
+    assert_equal [["Literal.String", "xx"]], lex([
+      {"begin" => "(?=x)", "end" => "(?=x)", "name" => "string"}
+    ], "xx")
   end
 
   def test_bounds_regex_execution_and_validates_capture_indexes
@@ -228,6 +223,19 @@ class GrammarTest < Minitest::Test
     with_grammar(JSON.generate(endless)) do |path|
       lexer = Antares::Grammar.load_tmlanguage(path)
       assert_raises(Antares::ResourceLimitError) { lexer.lex("x").to_a }
+    end
+  end
+
+  def test_hostile_expressions_load_or_fail_quickly
+    ["(?<=(x|a*)" * 200 + ")" * 200, "\\x{61}" + "[" * 30_000 + "a" + "]" * 30_000, "\\x{61}" + "[a[b" * 1_000,
+      "b(?<=((((a|b){9}){9}){9}){9})", "b(?<=a{0,100000}b?)"].each do |source|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      begin
+        lex([{"match" => source}], "ab")
+      rescue Antares::GrammarError
+        nil
+      end
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
     end
   end
 
@@ -254,6 +262,107 @@ class GrammarTest < Minitest::Test
     lexer = Antares::Grammar.load_tmlanguage(File.join(FIXTURES, "captures.tmLanguage.json"))
 
     assert_equal [["Comment", "# see [link]"]], merge(names(lexer, "# see [link]"))
+  end
+
+  def test_while_rules_stay_open_as_long_as_lines_match
+    rules = [{"begin" => "^> ", "while" => "^(>) ", "name" => "comment",
+      "whileCaptures" => {"1" => {"name" => "keyword"}},
+      "patterns" => [{"begin" => "\"", "end" => "\"", "name" => "string"}]}]
+
+    assert_equal [["Comment", "> a "], ["Literal.String", "\"b\n"], ["Keyword", ">"], ["Comment", " "],
+      ["Literal.String", "c\n"], ["Text", "d \"e\n"]], lex(rules, "> a \"b\n> c\nd \"e\n")
+  end
+
+  def test_a_nested_repository_hides_the_outer_one
+    grammar = {"repository" => {"word" => {"match" => "\\w+", "name" => "keyword"}}}
+    rules = [{"begin" => "\\(", "end" => "\\)", "patterns" => [{"include" => "#word"}],
+      "repository" => {"word" => {"match" => "\\w+", "name" => "string"}}}, {"include" => "#word"}, {"include" => "#missing"}]
+
+    assert_equal [["Keyword", "a"], ["Text", "("], ["Literal.String", "b"], ["Text", ")"]], lex(rules, "a(b)", **grammar)
+  end
+
+  def test_other_grammars_are_read_by_scope_name_when_the_text_needs_them
+    inner = {"scopeName" => "source.inner", "patterns" => [{"match" => "x", "name" => "keyword"}, {"include" => "$base"}],
+      "repository" => {"y" => {"match" => "y", "name" => "string"}}}
+    rules = [{"begin" => "<", "end" => ">", "patterns" => [{"include" => "source.inner"}]},
+      {"include" => "source.inner#y"}, {"match" => "z", "name" => "comment"}]
+
+    with_grammar(JSON.generate(inner)) do |path|
+      requested = []
+      grammars = ->(scope) { requested << scope; path if scope == "source.inner" }
+      assert_equal [["Text", "x<"], ["Keyword", "x"], ["Comment", "z"], ["Text", ">x"], ["Literal.String", "y"]],
+        lex(rules, "x<xz>xy", options: {grammars: grammars})
+      assert_equal ["source.inner"], requested.uniq
+    end
+    # Without the other grammar its rules do not apply.
+    assert_equal [["Text", "x<x"], ["Comment", "z"], ["Text", ">xy"]], lex(rules, "x<xz>xy")
+    assert_raises(ArgumentError) { lex(rules, "x", options: {grammars: 1}) }
+  end
+
+  def test_injections_apply_where_their_selector_matches
+    grammar = {"injections" => {"L:string.quoted - string.quoted.raw" => {"patterns" => [{"match" => "%\\w", "name" => "keyword"}]},
+      "string.quoted.raw" => {"patterns" => [{"match" => "!", "name" => "comment"}]}}}
+    rules = [{"begin" => "\"", "end" => "\"", "name" => "string.quoted.double"},
+      {"begin" => "'", "end" => "'", "name" => "string.quoted.raw"}]
+    expected = [["Text", "%a "], ["Literal.String", "\""], ["Keyword", "%b"], ["Literal.String", "!\""], ["Text", " "],
+      ["Literal.String", "'%c"], ["Comment", "!"], ["Literal.String", "'"]]
+    assert_equal expected, lex(rules, "%a \"%b!\" '%c!'", **grammar)
+
+    injected = {"scopeName" => "source.injected", "injectionSelector" => "L:(string.quoted.double | comment), source.none",
+      "patterns" => [{"match" => "\\d", "name" => "constant.numeric"}]}
+    with_grammar(JSON.generate(injected)) do |path|
+      assert_equal [["Text", "1"], ["Literal.String", "\"a"], ["Literal.Number", "2"], ["Literal.String", "\"'3'"]],
+        lex(rules, "1\"a2\"'3'", options: {injections: [path]})
+    end
+  end
+
+  def test_scope_names_can_hold_matched_text
+    rules = [{"begin" => "<(\\w+)>", "end" => "</\\1>", "name" => "${1:/downcase}.tag", "contentName" => "meta.$1"},
+      {"match" => "(\\w+)=(\\w+)", "captures" => {"2" => {"name" => "$1.value"}}}]
+
+    assert_equal [["Literal.String", "<String>a</b></String>"], ["Text", "keyword="], ["Keyword", "x"]],
+      lex(rules, "<String>a</b></String>keyword=x")
+  end
+
+  def test_oniguruma_syntax_that_ruby_reads_differently
+    {
+      "(?<=^\\s*)a" => ["  a a", "  [a] a"], "(?<!x\\s*)a" => ["x  a a", "x  a [a]"],
+      "b|(?<=(?:^|[^$_])import) a" => ["import a", "import[ a]"], "b|(?<=<\\s*)a" => ["<   a", "<   [a]"],
+      "(?<=(x|yy)+)a(b)" => ["yyxab", "yyx[ab]"],
+      "(?<a-b>a)(b)\\k<a-b>" => ["aba", "[aba]"], "[\\x{61}-\\x{7fffffff}]" => ["a", "[a]"], "\\w+" => ["né", "[né]"],
+      "a\\N" => ["aNb", "[aN]b"], "a\\O" => ["ab", "[ab]"], "ab{1,0}" => ["abb", "[ab]b"], "a\\z" => ["a", "a"],
+      "(?x) a # (b\n c" => ["ac", "[ac]"], "]" => ["]", "[]]"]
+    }.each do |source, (text, expected)|
+      assert_silent do
+        marked = lex([{"match" => source, "name" => "keyword"}], text)
+          .map { |type, part| type == "Keyword" ? "[#{part}]" : part }.join
+        assert_equal expected, marked, source
+      end
+    end
+    assert_equal [["Text", "a<"], ["Keyword", "a"], ["Text", "a"]], lex([
+      {"begin" => "<", "end" => ">", "patterns" => [{"match" => "(?<=\\G\\s?)a", "name" => "keyword"}]}
+    ], "a<aa")
+    # Numbers still refer to the same groups.
+    assert_equal [["Text", "yya"], ["Keyword", "b"]],
+      lex([{"match" => "c|(?<=(x|yy))a(b)", "captures" => {"2" => {"name" => "keyword"}}}], "yyab")
+    # An expression that has no equivalent leaves the others at work.
+    assert_equal [["Text", "aa"], ["Keyword", "b"]],
+      lex([{"match" => "(a)(?<=\\1)", "name" => "string"}, {"match" => "b", "name" => "keyword"}], "aab")
+  end
+
+  def test_inner_captures_without_a_type_keep_the_one_around_them
+    rules = [{"match" => "(\"(\\w)(\\d)\")", "captures" => {"1" => {"name" => "string"}, "2" => {"name" => "meta.x"},
+      "3" => {"name" => "constant.numeric"}}}]
+
+    assert_equal [["Literal.String", "\"a"], ["Literal.Number", "1"], ["Literal.String", "\""]], lex(rules, "\"a1\"")
+  end
+
+  def lex(rules, text, options: {}, **grammar)
+    with_grammar(JSON.generate({"scopeName" => "source.test", "patterns" => rules}.merge(grammar.transform_keys(&:to_s)))) do |path|
+      tokens = names(Antares::Grammar.load_tmlanguage(path, **options), text)
+      assert_equal text, tokens.map(&:last).join
+      merge(tokens)
+    end
   end
 
   def merge(tokens)

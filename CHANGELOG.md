@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Load published tmLanguage grammars as VS Code does, with the same token types: `while` rules, repositories at any level,
+  injections, matched text in scope names, and Oniguruma expressions that Ruby rejects or reads differently. Unknown keys
+  are ignored, and a rule that makes no progress ends the work on its line instead of raising.
+- Add `grammars:` and `injections:` to `Antares::Grammar.load_tmlanguage`, for grammars that refer to other languages.
+- Give text in an inner capture the type of the capture around it, and end a capture that reaches beyond its match where it ends.
 - Highlight 227 of 234 lexers incrementally, up from 106, among them C, C++, C#, CSS, Go, Java, JavaScript, Markdown, Ruby,
   and TypeScript. Expressions that can read far ahead, such as those for block comments, are tried again after an edit.
 - Highlight whole JavaScript and TypeScript files in about an eighth of the time.

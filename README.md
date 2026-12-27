@@ -152,18 +152,30 @@ lexer = Antares::Grammar.load_tmlanguage("syntaxes/example.tmLanguage.json")
 highlighter = Antares::Highlighter.new(lexer: lexer, lines: lines, line_count: count)
 ```
 
-The loader supports repository references, `$self`/`$base`, `match`, nested
-patterns, `begin`/`end` (including `applyEndPatternLast`) with numeric
-begin-capture references, and captures with names or their own `patterns`. As
-in TextMate, an expression sees one line at a time, `\A` matches only on the
-first line of the document, and `\G` only where the latest `begin` ended.
+A grammar for Markdown or HTML refers to the grammars of other languages by
+their scope names. Say where they are with `grammars`, a Hash or a Proc; each is
+read when the text first needs it, and rules for the others do not apply.
+`injections` adds grammars that have an `injectionSelector`:
+
+```ruby
+Antares::Grammar.load_tmlanguage("syntaxes/html.json",
+  grammars: {"source.css" => "syntaxes/css.json", "source.js" => "syntaxes/javascript.json"},
+  injections: ["syntaxes/es-tag-html.json"])
+```
+
+The loader follows VS Code: `match`, `begin`/`end`, `begin`/`while`, captures
+with names or their own `patterns`, repositories at any level, injections, and
+matched text in scope names. Keys that VS Code does not act on are ignored. An
+expression sees one line at a time, `\A` matches only on the first line of the
+document, and `\G` only where the latest `begin` ended. Oniguruma syntax that
+Ruby lacks is rewritten; in a look-behind, a repetition without a limit may be
+tried only a limited number of times.
 TextMate comment, string, numeric, keyword, storage, name, variable,
 punctuation, markup, and invalid scopes map to their nearest Rouge token types.
 Text whose scopes have no such type keeps the type of the enclosing rule.
-Files are limited to 2 MiB, 64 levels, 10,000 rules, and 16 KiB per regular
-expression; lexing also has byte and time bounds. External grammar includes,
-`while`, nested repositories, and injection grammars raise
-`Antares::GrammarError` instead of being partially interpreted.
+Files are limited to 2 MiB, 64 levels, 10,000 rules, and 64 KiB per regular
+expression; lexing also has byte and time bounds. A malformed grammar raises
+`Antares::GrammarError`.
 The fixed Apple plist 1.0 document type is accepted without external lookup;
 custom document types and entity declarations are rejected.
 

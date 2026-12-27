@@ -40,7 +40,8 @@ module Antares
     MAX_DEPTH: Integer
     MAX_RULES: Integer
     MAX_REGEX_BYTES: Integer
-    def self.load_tmlanguage: (String path) -> untyped
+    def self.load_tmlanguage: (String path, ?grammars: (Hash[String, String] | ^(String) -> String?)?,
+      ?injections: Array[String]) -> untyped
   end
 
   class LexerStateSnapshot

@@ -9,8 +9,27 @@ module Antares
     MAX_INCLUDE_DEPTH = 64
     MAX_CONTEXT_DEPTH = 256
     MAX_NULL_STEPS = 32
-    Context = Struct.new(:patterns, :ending, :token, :delimiter_token, :end_captures,
-      :apply_end_last, :anchor, :begins_after_line, keyword_init: true)
+    Context = Struct.new(:rule, :patterns, :ending, :token, :scopes, :delimiter_token, :delimiter_scopes,
+      :entered, :anchor, :begins_after_line, :injections, keyword_init: true)
+
+    # Emits a line in order. Nothing is emitted twice, so a capture that reaches
+    # beyond its match keeps its type.
+    class Row
+      def initialize(line, &emit)
+        @line = line
+        @position = 0
+        @length = line.chomp.length + 1
+        @emit = emit
+      end
+
+      def produce(token, finish)
+        return if finish <= @position
+
+        text = finish >= @length ? @line[@position..] : @line[@position...finish]
+        @position = finish
+        @emit.call(token, text) unless text.empty?
+      end
+    end
 
     class << self
       attr_reader :definition
@@ -35,6 +54,8 @@ module Antares
 
     def reset!
       @expanded = {}
+      @endings = {}
+      @names = {}
     end
 
     def stream_tokens(source, &emit)
@@ -46,61 +67,148 @@ module Antares
     private
 
     def tokenize(source, &emit)
-      contexts = [Context.new(patterns: self.class.definition.patterns, token: Rouge::Token::Tokens::Text)]
+      definition = self.class.definition
+      contexts = [Context.new(patterns: definition.patterns, token: Rouge::Token::Tokens::Text,
+        scopes: [definition.scope_name], delimiter_scopes: [definition.scope_name])]
       source.each_line.with_index do |line, index|
-        contexts.each { |context| context.anchor = nil }
-        anchor = 0 if contexts.last.begins_after_line
-        scan(line, 0, contexts, anchor, index.zero?, 0, &emit)
+        contexts.each { |context| context.entered = context.anchor = nil }
+        text = "#{line.chomp}\n"
+        row = Row.new(line, &emit)
+        position, anchor = continue_rules(text, contexts, index.zero?, row)
+        scan(text, position, contexts, anchor, index.zero?, 0, row)
       end
     end
 
-    # Tokenizes line from position to its end, leaving open begin rules in contexts.
-    def scan(line, position, contexts, anchor, first_line, depth, &emit)
-      matches = {}.compare_by_identity
-      null_steps = 0
-      while position < line.length
-        context = contexts.last
-        ending = context.ending&.match(line, position, first_line, position == anchor)
-        rule, matching = next_rule(expanded(context.patterns), line, position, first_line, position == anchor, matches)
-        use_ending = ending && (!matching || ending.begin(0) < matching.begin(0) ||
-          (ending.begin(0) == matching.begin(0) && !context.apply_end_last))
-        found = use_ending ? ending : matching
-        unless found
-          emit.call(context.token, line[position..])
+    # Closes the open rules whose "while" expression does not match this line.
+    def continue_rules(line, contexts, first_line, row)
+      position = 0
+      anchor = 0 if contexts.last.begins_after_line
+      contexts.each_with_index do |context, index|
+        next unless context.rule&.line_condition
+
+        matching = context.ending.match(line, position, first_line, position == anchor)
+        unless matching
+          contexts.slice!(index..)
           break
         end
+        row.produce(context.token, matching.begin(0))
+        emit_captures(line, matching, context.token, context.scopes, context.rule.end_captures, first_line, 0, row)
+        row.produce(context.token, matching.end(0))
+        position = anchor = matching.end(0)
+      end
+      [position, anchor]
+    end
 
-        before = position
-        if found.begin(0) > position
-          emit.call(context.token, line[position...found.begin(0)])
-          null_steps = 0
-        end
-        position = found.end(0)
-        if use_ending
-          emit_match(line, ending, context.delimiter_token, context.end_captures, first_line, depth, &emit)
+    # Tokenizes line from position to its end, leaving open begin rules in contexts.
+    def scan(line, position, contexts, anchor, first_line, depth, row)
+      matches = {}.compare_by_identity
+      loop do
+        context = contexts.last
+        rule, matching = next_match(context, line, position, first_line, position == anchor, matches)
+        break unless matching
+
+        start = matching.begin(0)
+        finish = matching.end(0)
+        row.produce(context.token, start)
+        stuck = finish <= position
+        if rule == :end
+          emit_captures(line, matching, context.delimiter_token, context.delimiter_scopes,
+            context.rule.end_captures, first_line, depth, row)
+          row.produce(context.delimiter_token, finish)
           contexts.pop
           anchor = context.anchor
-        elsif rule.is_a?(Grammar::MatchRule)
-          raise GrammarError, "match regex consumed no input" if position == matching.begin(0)
-
-          emit_match(line, matching, rule.token || context.token, rule.captures, first_line, depth, &emit)
+          if stuck && context.entered == position
+            contexts << context
+            break
+          end
         else
-          emit_match(line, matching, rule.token || context.token, rule.begin_captures, first_line, depth, &emit)
-          raise ResourceLimitError, "grammar context nesting exceeds #{MAX_CONTEXT_DEPTH}" if contexts.length >= MAX_CONTEXT_DEPTH
+          name = filled(rule.scope, matching)
+          token = token_for(name, rule.token) || context.token
+          scopes = with_scope(context.scopes, name)
+          if rule.is_a?(Grammar::MatchRule)
+            emit_captures(line, matching, token, scopes, rule.captures, first_line, depth, row)
+            row.produce(token, finish)
+            if stuck
+              contexts.pop if contexts.length > 1
+              break
+            end
+          else
+            raise ResourceLimitError, "grammar context nesting exceeds #{MAX_CONTEXT_DEPTH}" if contexts.length >= MAX_CONTEXT_DEPTH
 
-          contexts << Context.new(patterns: rule.patterns,
-            ending: end_pattern(rule, matching),
-            token: rule.content_token || rule.token || context.token,
-            delimiter_token: rule.token || context.token,
-            end_captures: rule.end_captures,
-            apply_end_last: rule.apply_end_last,
-            anchor: anchor,
-            begins_after_line: position == line.length)
-          anchor = position
+            emit_captures(line, matching, token, scopes, rule.begin_captures, first_line, depth, row)
+            row.produce(token, finish)
+            repeated = stuck && contexts.reverse_each.take_while { |open| open.entered == position }.any? { |open| open.rule.equal?(rule) }
+            break if repeated
+
+            content_name = filled(rule.content_scope, matching)
+            contexts << Context.new(rule: rule, patterns: rule.patterns, ending: end_pattern(rule, matching),
+              token: token_for(content_name, rule.content_token) || token, scopes: with_scope(scopes, content_name),
+              delimiter_token: token, delimiter_scopes: scopes,
+              entered: position, anchor: anchor, begins_after_line: finish == line.length)
+            anchor = finish
+          end
         end
-        null_steps = position == before ? null_steps + 1 : 0
-        raise GrammarError, "grammar made too many zero-width transitions" if null_steps > MAX_NULL_STEPS
+        position = finish if finish > position
       end
+      row.produce(contexts.last.token, line.length)
+    end
+
+    # A name can hold matched text: "$1" or "${1:/downcase}".
+    def filled(name, matching)
+      return name unless name&.include?("$")
+
+      name.gsub(/\$(\d+)|\$\{(\d+):\/(downcase|upcase)\}/) do |reference|
+        change = $3
+        text = matching[($1 || $2).to_i]&.sub(/\A\.+/, "")
+        next reference unless text
+
+        change ? text.public_send(change) : text
+      end
+    end
+
+    # The token type of a name that was only complete after a match.
+    def token_for(name, token)
+      return token unless token == :matched
+
+      @names.fetch(name) { @names[name] = Grammar.__send__(:token_for_scope, name) }
+    end
+
+    def with_scope(scopes, name)
+      name && !name.empty? ? scopes + name.split : scopes
+    end
+
+    def next_match(context, line, position, first_line, anchored, matches)
+      rule, matching = next_rule(expanded(context.patterns), line, position, first_line, anchored, matches)
+      unless context.ending.nil? || context.rule.line_condition
+        ending = context.ending.match(line, position, first_line, anchored)
+        if ending && (!matching || ending.begin(0) < matching.begin(0) ||
+            (ending.begin(0) == matching.begin(0) && !context.rule.apply_end_last))
+          rule = :end
+          matching = ending
+        end
+      end
+      return [rule, matching] if self.class.definition.injections.empty?
+
+      injected_rule, injected, priority = next_injection(context, line, position, first_line, anchored, matches)
+      if injected && (!matching || injected.begin(0) < matching.begin(0) ||
+          (priority == -1 && injected.begin(0) == matching.begin(0)))
+        return [injected_rule, injected]
+      end
+
+      [rule, matching]
+    end
+
+    def next_injection(context, line, position, first_line, anchored, matches)
+      context.injections ||= self.class.definition.injections.select { |injection| injection.matcher.call(context.scopes) }
+      best = nil
+      context.injections.each do |injection|
+        rule, matching = next_rule(expanded(injection.patterns), line, position, first_line, anchored, matches)
+        next unless matching && (best.nil? || matching.begin(0) < best[1].begin(0))
+
+        best = [rule, matching, injection.priority]
+        break if matching.begin(0) == position
+      end
+      best
     end
 
     # A match found from an earlier position is still the next one until the
@@ -125,102 +233,120 @@ module Antares
 
     def expanded(patterns)
       @expanded[patterns.object_id] ||= begin
-        cycle = [false]
         count = [0]
-        rules = expand_patterns(patterns, {patterns.object_id => true}, 0, cycle, count).freeze
-        raise GrammarError, "recursive include contains no matching rules" if rules.empty? && cycle.first
-
-        rules
+        expand_patterns(patterns, {patterns.object_id => true}, 0, count).freeze
       end
     end
 
-    def expand_patterns(patterns, active, depth, cycle, count)
+    def expand_patterns(patterns, active, depth, count)
       raise ResourceLimitError, "grammar include nesting exceeds #{MAX_INCLUDE_DEPTH}" if depth >= MAX_INCLUDE_DEPTH
 
-      patterns.flat_map { |rule| expand_rule(rule, active, depth, cycle, count) }
+      patterns.flat_map { |rule| expand_rule(rule, active, depth, count) }
     end
 
-    def expand_rule(rule, active, depth, cycle, count)
-      raise ResourceLimitError, "grammar include nesting exceeds #{MAX_INCLUDE_DEPTH}" if depth >= MAX_INCLUDE_DEPTH
+    def expand_rule(rule, active, depth, count)
+      rule = included(rule) if rule.is_a?(Grammar::IncludeRule)
+      return [] if rule.nil?
 
-      if rule.is_a?(Grammar::MatchRule) || rule.is_a?(Grammar::BeginRule)
-        count[0] += 1
-        raise ResourceLimitError, "expanded grammar exceeds #{Grammar::MAX_RULES} rules" if count[0] > Grammar::MAX_RULES
+      patterns = rule.is_a?(Array) ? rule : (rule.patterns if rule.is_a?(Grammar::GroupRule))
+      if patterns
+        return [] if active[patterns.object_id]
 
-        return [rule]
+        return expand_patterns(patterns, active.merge(patterns.object_id => true), depth + 1, count)
       end
-      return expand_patterns(rule.patterns, active, depth + 1, cycle, count) if rule.is_a?(Grammar::GroupRule)
+      return [] if rule.is_a?(Grammar::BeginRule) && missing_patterns?(rule.patterns)
 
-      target = if %w[$self $base].include?(rule.target)
-        self.class.definition.patterns
-      else
-        self.class.definition.repository.fetch(rule.target.delete_prefix("#"))
-      end
-      target_patterns = target.is_a?(Array) ? target : (target.patterns if target.is_a?(Grammar::GroupRule))
-      return expand_rule(target, active, depth + 1, cycle, count) unless target_patterns
+      count[0] += 1
+      raise ResourceLimitError, "expanded grammar exceeds #{Grammar::MAX_RULES} rules" if count[0] > Grammar::MAX_RULES
 
-      key = target_patterns.object_id
-      if active[key]
-        cycle[0] = true
-        return []
+      [rule]
+    end
+
+    # The patterns or the rule that an include refers to, nil if there is none.
+    def included(rule)
+      seen = 0
+      while rule.is_a?(Grammar::IncludeRule)
+        raise ResourceLimitError, "grammar include nesting exceeds #{MAX_INCLUDE_DEPTH}" if (seen += 1) > MAX_INCLUDE_DEPTH
+
+        rule = case rule.scope_name
+        when "" then rule.repository[rule.name]
+        when "$self" then rule.definition.patterns
+        when "$base" then self.class.definition.patterns
+        else
+          definition = rule.definition.library[rule.scope_name]
+          rule.name ? definition&.repository&.[](rule.name) : definition&.patterns
+        end
       end
-      expand_patterns(target_patterns, active.merge(key => true), depth + 1, cycle, count)
-    rescue KeyError
-      raise GrammarError, "unknown repository include #{rule.target.inspect}"
+      rule
+    end
+
+    # TextMate drops a rule if none of its patterns can be found, such as one
+    # for text in a language whose grammar is not available.
+    def missing_patterns?(patterns, active = {})
+      return false if patterns.empty? || active[patterns.object_id]
+
+      active = active.merge(patterns.object_id => true)
+      patterns.all? do |rule|
+        if rule.is_a?(Grammar::IncludeRule)
+          # Another grammar is only read when the text needs it.
+          external = rule.name.nil? && !["$self", "$base"].include?(rule.scope_name)
+          next !rule.definition.library.include?(rule.scope_name) if external
+
+          rule = included(rule)
+        end
+        rule.nil? || ((rule.is_a?(Grammar::GroupRule) || rule.is_a?(Grammar::BeginRule)) && missing_patterns?(rule.patterns, active))
+      end
     end
 
     def end_pattern(rule, matching)
       return rule.ending unless rule.dynamic_end
 
-      source = rule.end_source.gsub(/(?<!\\)\\([1-9])/) do
-        index = Regexp.last_match(1).to_i
-        raise GrammarError, "end capture #{index} does not exist in begin regex" if index >= matching.size
-
-        Regexp.escape(matching[index].to_s)
+      source = rule.end_source.gsub(Grammar::BACK_REFERENCE) do
+        matching[$1.to_i].to_s.gsub(/[\\|(\[{}\]).?*+^$]/) { |character| "\\#{character}" }
       end
-      raise ResourceLimitError, "expanded end regex exceeds #{Grammar::MAX_REGEX_BYTES} bytes" if source.bytesize > Grammar::MAX_REGEX_BYTES
+      @endings[source] ||= begin
+        raise ResourceLimitError, "expanded end regex exceeds #{Grammar::MAX_REGEX_BYTES} bytes" if source.bytesize > Grammar::MAX_REGEX_BYTES
 
-      Grammar::Pattern.new(source)
-    rescue RegexpError, IndexError => error
-      raise GrammarError, "invalid expanded end regex: #{error.message.byteslice(0, 256)}"
+        Grammar::Pattern.new(source)
+      end
+    rescue RegexpError => error
+      raise GrammarError, "invalid expanded end regex: #{error.message.byteslice(0, 256).scrub("")}"
     end
 
-    def emit_match(line, matching, base_token, captures, first_line, depth)
-      first = matching.begin(0)
-      last = matching.end(0)
-      ranges = captures.flat_map do |index, capture|
-        # Published grammars name captures that their expression lacks.
-        next [] if index >= matching.size
+    # Captures come in the order of their numbers, so an inner one follows the
+    # one around it and takes its type if its own scope has none.
+    def emit_captures(line, matching, token, scopes, captures, first_line, depth, row)
+      open = []
+      captures.each do |index, capture|
+        break if index >= matching.size
 
-        start = matching.begin(index)
-        finish = matching.end(index)
-        next [] unless start && finish > start
+        start, finish = matching.offset(index)
+        next unless start && finish > start
+        break if start > matching.end(0)
 
-        token = capture.token || base_token
-        next [[start, finish, token, index]] unless capture.patterns
-
-        capture_ranges(line, start, finish, capture.patterns, token, first_line, depth)
-          .map { |range| [*range, index] }
+        row.produce(*open.pop) while open.any? && open.last[1] <= start
+        row.produce(open.any? ? open.last[0] : token, start)
+        name = filled(capture.scope, matching)
+        if capture.patterns
+          context = capture_context(capture, name, matching, token, scopes)
+          scan_capture(line[0...finish], start, context, first_line, depth, row)
+        elsif name
+          open << [token_for(name, capture.token) || (open.any? ? open.last[0] : token), finish]
+        end
       end
-      # Lookahead can capture text beyond the match, which later rules will emit.
-      boundaries = ([first, last] + ranges.flat_map { |range| range.first(2) }).uniq.sort
-        .select { |boundary| boundary.between?(first, last) }
-      boundaries.each_cons(2) do |start, finish|
-        range = ranges.select { |candidate| candidate[0] <= start && finish <= candidate[1] }
-          .min_by { |candidate| [candidate[1] - candidate[0], -candidate[3]] }
-        yield(range ? range[2] : base_token, line[start...finish])
-      end
+      row.produce(*open.pop) while open.any?
     end
 
-    def capture_ranges(line, start, finish, patterns, token, first_line, depth)
+    def capture_context(capture, name, matching, token, scopes)
+      content_name = filled(capture.content_scope, matching)
+      Context.new(patterns: capture.patterns, scopes: with_scope(with_scope(scopes, name), content_name),
+        token: token_for(content_name, capture.content_token) || token_for(name, capture.token) || token)
+    end
+
+    def scan_capture(line, start, context, first_line, depth, row)
       raise ResourceLimitError, "grammar capture nesting exceeds #{MAX_INCLUDE_DEPTH}" if depth >= MAX_INCLUDE_DEPTH
 
-      ranges = []
-      position = start
-      scan(line[0...finish], start, [Context.new(patterns: patterns, token: token)], nil, first_line, depth + 1) do |type, text|
-        ranges << [position, position += text.length, type]
-      end
-      ranges
+      scan(line, start, [context], nil, first_line && start.zero?, depth + 1, row)
     end
   end
 end
