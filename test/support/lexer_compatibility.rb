@@ -55,6 +55,9 @@ module LexerCompatibility
     [first, removed, inserted.length]
   end
 
+  # Ruby 3.1 does not remember failed attempts, and some expressions of Rouge need seconds without that.
+  def undecided?(failure) = RUBY_VERSION < "3.2" && failure[:reason] == "Timeout::Error"
+
   def check(klass, mutations: 50)
     checks = failures = 0
     first_failure = nil
@@ -82,6 +85,9 @@ module LexerCompatibility
         rescue StandardError => error
           failures += 1
           first_failure ||= {reason: error.class.name, sample: sample, mutation: iteration, message: error.message[0, 240]}
+          if undecided?(first_failure)
+            return {strategy: :window, checks: checks, failures: failures, failure: first_failure}
+          end
           highlighter = nil
         end
       end

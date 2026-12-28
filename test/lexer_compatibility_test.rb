@@ -12,8 +12,7 @@ class LexerCompatibilityTest < Minitest::Test
     results = check(tags)
     assert_equal tags, results.keys.sort
     results.each do |tag, result|
-      # Ruby 3.1 does not remember failed attempts, and some expressions of Rouge need seconds without that.
-      next if RUBY_VERSION < "3.2" && result.dig(:failure, :reason) == "Timeout::Error"
+      next if result[:failure] && LexerCompatibility.undecided?(result[:failure])
 
       assert_equal Antares::COMPATIBILITY.fetch(tag), result[:strategy],
         "#{tag} changed: #{result.inspect}; regenerate script/compatibility --write for Rouge #{Rouge.version}"
