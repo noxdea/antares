@@ -119,6 +119,82 @@ class StructureTest < Minitest::Test
     end
   end
 
+  def test_any_edits_give_the_same_structure_as_a_fresh_analysis
+    parts = ["def a(b)\n", "  if x\n", "    y = [\n", "\tz(1, {\n", "      1,\n", "    ]\n", "  })\n", "  end\n", "end\n", "\n", "   \n",
+      "# note\n", "  # more\n", "# region one\n", "# endregion\n", "#region\n", "x = \"(\"\n", "=begin\n", "=end\n", "puts <<A\n", "A\n"]
+    [:incremental, :window].each do |strategy|
+      12.times do |seed|
+        random = Random.new(seed)
+        pick = ->(most) { Array.new(random.rand(most + 1)) { parts.sample(random: random).dup } }
+        lines = pick.call(14)
+        edited = highlighter(lines, strategy: strategy, checkpoint_interval: 3, window_context: 1_000)
+        structure = edited.structure
+        assert_same_structure lines, structure, "seed #{seed}", random
+        15.times do |step|
+          (1 + random.rand(2)).times do
+            from = random.rand(lines.length + 1)
+            removed = random.rand([lines.length - from, 3].min + 1)
+            inserted = random.rand(3).zero? ? pick.call(3) : Array.new(removed) { parts.sample(random: random) }
+            lines[from, removed] = inserted
+            edited.edit(from_line: from, removed: removed, inserted: inserted.length)
+          end
+          assert_same_structure lines, structure, "#{strategy}, seed #{seed}, step #{step}", random
+        end
+      end
+    end
+  end
+
+  def assert_same_structure(lines, structure, note, random)
+    fresh = highlighter(lines, strategy: :window, window_context: 1_000).structure
+    # Asking for only one kind first must not leave the other one behind.
+    random.rand(2).zero? ? structure.fold_regions : structure.brackets
+    assert_equal render(fresh), render(structure), "#{note}: #{lines.inspect}"
+    return if lines.empty?
+
+    line = random.rand(lines.length)
+    column = random.rand(lines[line].chomp.length + 1)
+    assert_equal fresh.context_at(line), structure.context_at(line), note
+    assert_equal fresh.selection_ranges(line, column), structure.selection_ranges(line, column), note
+    assert fresh.bracket_at(line, column) == structure.bracket_at(line, column), note
+  end
+
+  def test_folds_follow_indentation_markers_and_comments
+    folds = ->(source, lexer = Rouge::Lexers::Python.new) do
+      highlighter(source.lines, lexer: lexer).structure.fold_regions.map { |fold| [fold.start_line, fold.end_line, fold.kind, fold.label] }
+    end
+    assert_equal [[0, 3, :block, "a:"], [1, 2, :block, "b:"]], folds.call("a:\n  b:\n    c\n  d\ne\n")
+    # The last blocks reach the last line with text, and a tab goes to the next multiple of eight.
+    assert_equal [[0, 3, :block, "a:"], [1, 3, :block, "b:"]], folds.call("a:\n       b:\n\tc\n   \td\n\n")
+    assert_equal [[0, 1, :block, "a:"]], folds.call("a:\n    b\n\n\nc\n")
+    assert_equal [[0, 1, :comment, "# a"], [3, 4, :comment, "# c"]], folds.call("# a\n# b\nx\n# c\n# d\n")
+    assert_equal [[0, 5, :region, "# region a"], [1, 3, :region, "#region b"]],
+      folds.call("# region a\n#region b\nx\n# endregion\ny\n# end region\n# endregion\n".sub("end region", "endregion"))
+    assert_empty folds.call("a\n# endregion\n# one\nb\n")
+    assert_equal [[0, 2, :block, "x = ["]], folds.call("x = [\n  1,\n]\n")
+    assert_empty folds.call("")
+  end
+
+  def test_ranges_select_what_overlaps_them
+    lines = ["a = [\n", "  1\n", "]\n", "b = (2)\n", "c = {\n", "}\n"]
+    structure = highlighter(lines).structure
+    folds = [[0, 2], [4, 5]]
+    brackets = [[0, 2], [3, 3], [4, 5]]
+    (0..5).each do |first|
+      (first..5).each do |last|
+        overlaps = ->((from, to)) { to >= first && from <= last }
+        assert_equal folds.select(&overlaps), structure.fold_regions(first..last).map { |fold| [fold.start_line, fold.end_line] }
+        assert_equal brackets.select(&overlaps), structure.brackets(first...last + 1).map { |bracket| [bracket.open_line, bracket.close_line] }
+      end
+    end
+    [nil..2, 0.., 0.0..1, 1].each { |range| assert_raises(ArgumentError, range.inspect) { structure.brackets(range) } }
+    [-1..2, 0..6, 7...7, 0...7].each { |range| assert_raises(RangeError, range.inspect) { structure.brackets(range) } }
+    assert_empty structure.brackets(6...6)
+    # The caller may change the list that it gets.
+    structure.brackets.clear
+    structure.fold_regions.clear
+    assert_equal [3, 2], [structure.brackets.length, structure.fold_regions.length]
+  end
+
   def test_edit_rebuilds_derived_regions_when_a_region_label_changes
     lines = ["parent\n", "  child\n", "tail\n"]
     highlighter = highlighter(lines)
@@ -186,10 +262,25 @@ class StructureTest < Minitest::Test
     Antares::Structure.unregister(:ruby)
   end
 
+  def test_registration_checks_its_arguments
+    assert_raises(ArgumentError) { Antares::Structure.register(:ruby, Object.new) }
+    [nil, 1, "", "a\0"].each { |language| assert_raises(ArgumentError, language.inspect) { Antares::Structure.register(language, Class.new) } }
+    assert_nil Antares::Structure.unregister(:unknown)
+  end
+
+  def test_rejects_wrong_line_counts
+    [nil, -1, 1.0].each do |count|
+      structure = Antares::Structure.new(lines: ->(_) { "" }, line_count: -> { count }, tokens_for: ->(_) { [] }, tokens_in: ->(_) { [] })
+      assert_raises(ArgumentError) { structure.brackets }
+      assert_raises(ArgumentError) { structure.context_at(0) }
+    end
+  end
+
   def test_rejects_invalid_positions_and_ranges
     structure = highlighter(["x\n"]).structure
     assert_raises(RangeError) { structure.bracket_at(1, 0) }
-    assert_raises(ArgumentError) { structure.bracket_at(0, -1) }
+    [-1, 0.0, nil].each { |column| assert_raises(ArgumentError) { structure.bracket_at(0, column) } }
+    [-1, 0.0, nil].each { |line| assert_raises(RangeError) { structure.context_at(line) } }
     assert_raises(RangeError) { structure.fold_regions(0..1) }
     assert_raises(RangeError) { structure.fold_regions(0...-1) }
     assert_empty structure.fold_regions(1...1)

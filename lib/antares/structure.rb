@@ -150,6 +150,9 @@ module Antares
       start = @dirty_from
       if start.zero? && @line_data.none?
         @tokens_in.call(0...count).each_with_index { |tokens, index| @line_data[index] = scan_line(index, tokens) }
+        # No old line is left to compare with.
+        @folds_dirty = @fold_brackets_dirty = @derived_dirty = true
+        @pending_old_lines = nil
         @dirty_from = nil
         return
       end

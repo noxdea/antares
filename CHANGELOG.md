@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Find the folds again after an edit that replaces every line. They stayed those of the old text.
+
 ## 0.3.2 — 2026-12-28
 
 - Load published tmLanguage grammars as VS Code does, with the same token types: `while` rules, repositories at any level,

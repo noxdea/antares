@@ -357,6 +357,126 @@ class GrammarTest < Minitest::Test
     assert_equal [["Literal.String", "\"a"], ["Literal.Number", "1"], ["Literal.String", "\""]], lex(rules, "\"a1\"")
   end
 
+  # Ruby has only look-behinds of a fixed length, so the text before each place is searched by itself here.
+  def test_look_behinds_of_any_length_match_where_the_text_before_does
+    random = Random.new(2)
+    texts = ["c", "aac", "abcc"] + Array.new(60) { Array.new(random.rand(2..9)) { %w[a a b b c d].sample(random: random) }.join }
+    ["ab*", "a+", "a?b", "(?:a|bb)", "(a|bb)+", "a{2,}", "a{1,3}b", "a{2}", "a{,2}b", "(?:a|b){2}", "(?:a|bd){1,2}", "(?:ab?|d)*b", "^a*", "^(?:a|bb)?",
+      "(?:(?<=d)a|bb)", "[ab]+d?", "\\w{3,4}", "(?i:A|BB)", "a|bb|", "(?:a|b(?:d|a+))"].each do |body|
+      %w[= !].each do |kind|
+        # The second form keeps the look-behind inside the expression.
+        ["(?<#{kind}#{body})c", "(?:(?<#{kind}#{body})c|never)"].each do |source|
+          with_grammar(JSON.generate("scopeName" => "source.test", "patterns" => [{"match" => source, "name" => "keyword"}])) do |path|
+            lexer = Antares::Grammar.load_tmlanguage(path)
+            wrong = texts.reject do |text|
+              marked = names(lexer, text).map { |type, part| type == "Keyword" ? part.upcase : part }.join
+              marked == text.gsub("c") { $`.match?(/(?:#{body})\z/) == (kind == "=") ? "C" : "c" }
+            end
+            assert_empty wrong, source
+          end
+        end
+      end
+    end
+  end
+
+  def test_an_expression_in_doubt_costs_only_its_own_rule
+    rules = [{"match" => "b", "name" => "comment"}]
+    ["(?<=a(?=c))c", "(?<=(?:a|b){40})c", "(?<=((a|b|cd){4}){4})c"].each do |source|
+      assert_equal [["Text", "a"], ["Comment", "b"], ["Text", "c"]], lex([{"match" => source, "name" => "keyword"}] + rules, "abc"), source
+    end
+    ["(", "a)", "[", "\\x{61}[", "(?<=a", "\\x{61}("].each do |source|
+      assert_raises(Antares::GrammarError, source) { lex([{"match" => source}], "a") }
+    end
+  end
+
+  def test_the_start_of_the_document_and_the_end_of_the_last_match
+    rules = [{"match" => "\\Aa", "name" => "keyword"}, {"match" => "\\Gb", "name" => "string"}]
+    assert_equal [["Keyword", "a"], ["Text", "b\nab"]], lex(rules, "ab\nab")
+    quoted = [{"begin" => "<", "end" => "\\G>|;", "name" => "string", "patterns" => [{"match" => "\\Ga", "name" => "keyword"}]}]
+    assert_equal [["Literal.String", "<"], ["Keyword", "a"], ["Literal.String", "a>;"], ["Text", ">"], ["Literal.String", "<>"], ["Text", "a"]],
+      lex(quoted, "<aa>;><>a")
+  end
+
+  def test_an_end_can_repeat_what_the_begin_matched
+    heredoc = [{"begin" => "<<(.*?),", "end" => "\\1", "name" => "string"}]
+    # Characters with a meaning in expressions stand for themselves.
+    ["A", "a.c", "a|", "(", "[", "]", "{2}", "+", "?", "*", "^", "$", "\\", "}", ")"].each do |mark|
+      assert_equal [["Literal.String", "<<#{mark},abc#{mark}"], ["Text", "x"]], lex(heredoc, "<<#{mark},abc#{mark}x"), mark
+    end
+    # A group that did not take part stands for nothing.
+    assert_equal [["Literal.String", "<!"], ["Text", "!"]], lex([{"begin" => "<(a)?", "end" => "\\1!", "name" => "string"}], "<!!")
+    long = "a" * (Antares::Grammar::MAX_REGEX_BYTES + 1)
+    assert_raises(Antares::ResourceLimitError) { lex([{"begin" => "<(a*)", "end" => "\\1"}], "<#{long}", options: {}) }
+    assert_raises(Antares::GrammarError) { lex([{"begin" => "<(\\d+)", "end" => "(?<n\\1x>a", "name" => "string"}], "<1") }
+  end
+
+  def test_names_take_the_matched_text
+    values = {"$1" => "Keyword", "${1:/downcase}" => "Keyword", "${1:/upcase}" => "Keyword", "$2" => "Text", "$9" => "Text", "x.$1" => "Text", "$1.$2" => "Keyword"}
+    values.each { |name, type| assert_equal [[type, "keyword"]], lex([{"match" => "(\\.*\\w+)(\\d)?", "name" => name}], "keyword"), name }
+    # Dots in front would make an empty part of the name.
+    assert_equal [["Keyword", "..keyword"]], lex([{"match" => "(\\.*\\w+)", "name" => "$1"}], "..keyword")
+    {"$1" => "Xy", "${1:/downcase}" => "xy", "${1:/upcase}" => "XY"}.each do |name, scope|
+      %w[Xy xy XY].each do |selector|
+        found = lex([{"begin" => "<(\\w+)", "end" => ">", "name" => name}], "<Xy.>", "injections" => {selector => {"patterns" => [{"match" => "\\.", "name" => "keyword"}]}})
+        assert_equal selector == scope, found.include?(["Keyword", "."]), "#{name} for #{selector}"
+      end
+    end
+  end
+
+  def test_selectors
+    inside = "source.test", "string.quoted.double", "meta.block"
+    {"string" => true, "string.quoted" => true, "str" => false, "string.double" => false, "comment" => false, "source.test meta" => true,
+      "meta source" => false, "source string.quoted meta.block" => true, "string string" => false, "comment, meta" => true, "comment, keyword" => false,
+      "(comment | string)" => true, "(comment, string)" => true, "(comment | keyword) meta" => false, "(comment | string) meta" => true,
+      "string - comment" => true, "string - meta" => false, "string - (comment | meta)" => false, "string - (comment string)" => true, "- comment" => true,
+      "string -" => false, "(string" => true, "(string | comment" => true, "(comment" => false, "R:string" => true, "L:comment" => false,
+      "string) x" => true, "string - - string" => true, "source.test - string meta" => false, "source.test - meta string" => true}.each do |selector, applies|
+      rules = [{"begin" => "<", "end" => ">", "name" => inside[1], "contentName" => inside[2]}]
+      injections = {"injections" => {selector => {"patterns" => [{"match" => "x", "name" => "keyword"}]}}}
+      assert_equal applies ? "Keyword" : "Literal.String", lex(rules, "<x>", **injections).find { |_, part| part.include?("x") }.first, selector
+    end
+  end
+
+  def test_the_first_and_most_urgent_match_wins
+    text = "ab"
+    rule = ->(match, name) { {"match" => match, "name" => name} }
+    {"L:source" => "Keyword", "source" => "Literal.String", "R:source" => "Literal.String"}.each do |selector, type|
+      found = lex([rule.("a", "string")], text, "injections" => {selector => {"patterns" => [rule.("a", "keyword")]}})
+      assert_equal [[type, "a"], ["Text", "b"]], found, selector
+    end
+    # An earlier match wins whatever the priority.
+    assert_equal [["Literal.String", "ab"]], lex([rule.("ab", "string")], text, "injections" => {"L:source" => {"patterns" => [rule.("b", "keyword")]}})
+    assert_equal [["Keyword", "a"], ["Literal.String", "b"]], lex([rule.("b", "string")], text, "injections" => {"source" => {"patterns" => [rule.("a", "keyword")]}})
+    two = {"source" => {"patterns" => [rule.("b", "keyword")]}, "source.test" => {"patterns" => [rule.("ab", "comment")]}}
+    assert_equal [["Comment", "ab"]], lex([], text, "injections" => two)
+    assert_equal [["Literal.String", "a"], ["Keyword", "b"]], lex([rule.("b", "keyword"), rule.("a", "string"), rule.("ab", "comment")], text)
+  end
+
+  def test_captures_stay_in_order_and_inside_the_line
+    rule = ->(match, names) { [{"match" => match, "name" => "comment", "captures" => names.transform_values { |name| {"name" => name} }}] }
+    assert_equal [["Comment", "a"], ["Keyword", "b"], ["Comment", "c"]], lex(rule.("a(b)c", "1" => "keyword"), "abc")
+    assert_equal [["Keyword", "a"], ["Literal.String", "b"], ["Keyword", "c"]], lex(rule.("(a(b)c)", "1" => "keyword", "2" => "string"), "abc")
+    assert_equal [["Keyword", "a"], ["Literal.String", "b"], ["Comment", "c"]], lex(rule.("(a)(b)c", "1" => "keyword", "2" => "string"), "abc")
+    assert_equal [["Comment", "ab"]], lex(rule.("(x)?a()b", "1" => "keyword", "2" => "string", "7" => "keyword"), "ab")
+    # A group in a look-ahead can reach beyond the match.
+    assert_equal [["Comment", "a"], ["Keyword", "bc"], ["Text", "d"]], lex(rule.("a(?=(bc))", "1" => "keyword"), "abcd")
+    assert_equal [["Comment", "a"], ["Text", "bcd"]], lex(rule.("a(?=b(c))", "1" => "keyword"), "abcd")
+  end
+
+  def test_includes_that_lead_nowhere_are_left_out
+    keyword = {"match" => "x", "name" => "keyword"}
+    [[{"include" => "#none"}], [{"include" => "source.none"}], [{"include" => "source.none#x"}],
+      [{"begin" => "x", "end" => "x", "name" => "string", "patterns" => [{"include" => "#none"}]}],
+      [{"begin" => "x", "end" => "x", "name" => "string", "patterns" => [{"patterns" => [{"include" => "#none"}]}]}]].each do |rules|
+      assert_equal [["Keyword", "x"]], lex(rules + [keyword], "x"), rules.inspect
+    end
+    some = {"begin" => "x", "end" => "y", "name" => "string", "patterns" => [{"include" => "#none"}, {"match" => "z", "name" => "comment"}]}
+    assert_equal [["Literal.String", "x"], ["Comment", "z"], ["Literal.String", "y"]], lex([some, keyword], "xzy")
+    # Patterns that hold themselves are read once.
+    loops = {"repository" => {"a" => {"patterns" => [{"include" => "#a"}, {"include" => "#b"}]}, "b" => {"patterns" => [{"include" => "#a"}, keyword]}}}
+    assert_equal [["Keyword", "x"]], lex([{"include" => "#a"}], "x", **loops)
+  end
+
   def lex(rules, text, options: {}, **grammar)
     with_grammar(JSON.generate({"scopeName" => "source.test", "patterns" => rules}.merge(grammar.transform_keys(&:to_s)))) do |path|
       tokens = names(Antares::Grammar.load_tmlanguage(path, **options), text)
